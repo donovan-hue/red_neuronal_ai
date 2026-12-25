@@ -3,11 +3,37 @@
 Pensado para sesiones cortas: si se interrumpe, --resume continua del ultimo paso.
 """
 from __future__ import annotations
-import argparse, json, math, os, sys, time, numpy as np, torch
+
+import argparse
+import hashlib
+import json
+import math
+import os
+import sys
+import tempfile
+import time
+
+import numpy as np
+import torch
+
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from model import NexusLM
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+
+
+def save_checkpoint(path, payload):
+    """Guarda de forma atómica para no dejar un checkpoint a medias."""
+    directory = os.path.dirname(path) or "."
+    os.makedirs(directory, exist_ok=True)
+    fd, temporary = tempfile.mkstemp(prefix=".ckpt-", suffix=".part", dir=directory)
+    os.close(fd)
+    try:
+        torch.save(payload, temporary)
+        os.replace(temporary, path)
+    finally:
+        if os.path.exists(temporary):
+            os.unlink(temporary)
 
 def get_batch(data, T, B, dev, gen):
     ix = torch.randint(0, data.shape[0] - T - 1, (B,), device='cpu', generator=gen)
@@ -52,6 +78,10 @@ def main():
     if len(tr) < 8 or len(va) < 8:
         raise SystemExit("dataset train/val insuficiente; ejecuta ./run.sh data y reconstruye el corpus")
     T = min(mc["block_size"], int(tr.shape[0] / tc["batch_size"] / 4))
+    notes = []
+    if T < mc["block_size"]:
+        notes.append(f"block reducido de {mc['block_size']} a {T} por tamano del dataset")
+        print(f"[aviso] {notes[-1]}; el checkpoint guardara block={T}", flush=True)
     if T < 2 or len(va) <= T + 1:
         raise SystemExit("secuencia o validación demasiado pequeñas para entrenar")
     model = NexusLM(vocab=vocab, block=T, d=mc["d_model"], n_layers=mc["n_layers"],
@@ -70,7 +100,7 @@ def main():
     ckpt_path = os.path.join(ROOT, tc["ckpt"])
     start, best = 0, float("inf")
     if a.resume and not a.no_resume and os.path.exists(ckpt_path):
-        d = torch.load(ckpt_path, map_location=dev, weights_only=False)
+        d = torch.load(ckpt_path, map_location=dev, weights_only=True)
         if d.get("vocab") == vocab and all(d.get("cfg", {}).get(key) == value
                                                 for key, value in model.cfg.items()):
             incompatible = model.load_state_dict(d["model"], strict=False)
@@ -96,13 +126,18 @@ def main():
     if steps <= 0:
         print("ya entrenado hasta", total); return
     gen = torch.Generator().manual_seed(1337)
-    log = open(os.path.join(ROOT, tc["log_file"]), "a")
+    log_path = os.path.join(ROOT, tc["log_file"])
+    os.makedirs(os.path.dirname(log_path), exist_ok=True)
+    log = open(log_path, "a", encoding="utf-8")
     warm, lrm, lrd, Tt = tc["warmup"], tc["lr"], tc["min_lr"], total
     def lr_at(s):
         if s < warm: return lrm * s / max(1, warm)
         r = (s - warm) / max(1, Tt - warm)
         return lrd + (lrm - lrd) * 0.5 * (1 + math.cos(math.pi * min(1.0, r)))
     B = tc["batch_size"]
+    best_path = os.path.join(ROOT, tc.get("best_ckpt", "models/best.pt"))
+    last_eval = {}
+    ev_best_now = False
     t0 = time.time(); tstep = t0; toks = 0; done = 0
     model.train()
     for s in range(start, total):
@@ -117,21 +152,40 @@ def main():
             dt = time.time() - tstep; tstep = time.time()
             sps = tc["log_every"] / max(dt, 1e-6)
             print(f"step {s+1}/{total}  loss {float(loss.detach()):.3f}  {dt:.1f}s/{tc['log_every']}  "
-                  f"{toks/max(time.time()-t0,1)/1e3:.0f}k tok/s  lr {lr_at(s):.2e}", flush=True)
+                  f"{sps:.1f} pasos/s  {toks/max(time.time()-t0,1)/1e3:.0f}k tok/s  lr {lr_at(s):.2e}",
+                  flush=True)
             toks = 0; t0 = time.time()
         if (s + 1) % tc["eval_every"] == 0 or s + 1 == total:
             ev = estimate_loss(model, data, T, B, tc["eval_batches"], dev, gen)
             print(f"  eval val {ev['val']:.4f}  ({math.exp(ev['val']):.1f} ppl)  train {ev['train']:.4f}", flush=True)
             log.write(json.dumps({"step": s + 1, **ev}) + "\n"); log.flush()
-            if ev["val"] < best: best = ev["val"]
+            last_eval = dict(ev)
+            ev_best_now = ev["val"] < best
+            if ev_best_now:
+                best = ev["val"]
             model.train()
-        if (s + 1) % 150 == 0 or s + 1 == total:
-            torch.save({"model": model.state_dict(), "opt": opt.state_dict(), "step": s,
-                        "cfg": model.cfg, "vocab": vocab, "losses": ev if (s + 1) % tc["eval_every"] == 0 else {},
-                        "best": best}, ckpt_path)
-    torch.save({"model": model.state_dict(), "opt": opt.state_dict(), "step": total - 1,
-                "cfg": model.cfg, "vocab": vocab, "losses": {}, "best": best}, ckpt_path)
-    print(f"entrenamiento terminado. {total} pasos en {(time.time()-t0)/60:.1f} min. ckpt -> {ckpt_path}", flush=True)
+        if (s + 1) % tc.get("save_every", 150) == 0 or s + 1 == total:
+            payload = {"model": model.state_dict(), "opt": opt.state_dict(), "step": s,
+                       "cfg": model.cfg, "vocab": vocab,
+                       "losses": last_eval,
+                       "best": best, "notes": notes}
+            save_checkpoint(ckpt_path, payload)
+            if ev_best_now:
+                save_checkpoint(best_path, dict(payload, step=s))
+    payload = {"model": model.state_dict(), "opt": opt.state_dict(), "step": total - 1,
+               "cfg": model.cfg, "vocab": vocab, "losses": last_eval, "best": best,
+               "notes": notes}
+    save_checkpoint(ckpt_path, payload)
+    elapsed = (time.time() - t0) / 60
+    experiment = {"finished_at": time.time(), "steps": total, "minutes": round(elapsed, 2),
+                  "params": model.n_params, "block": T, "batch_size": B,
+                  "lr": lrm, "best_val": best, "last_eval": last_eval,
+                  "config_sha256": hashlib.sha256(json.dumps(tc, sort_keys=True).encode()).hexdigest()[:16],
+                  "ckpt": os.path.relpath(ckpt_path, ROOT), "notes": notes}
+    os.makedirs(os.path.join(ROOT, "runs"), exist_ok=True)
+    with open(os.path.join(ROOT, "runs", "experiments.jsonl"), "a", encoding="utf-8") as stream:
+        stream.write(json.dumps(experiment, ensure_ascii=False) + "\n")
+    print(f"entrenamiento terminado. {total} pasos en {elapsed:.1f} min. ckpt -> {ckpt_path}", flush=True)
 
 if __name__ == "__main__":
     main()

@@ -1,0 +1,335 @@
+openapi: 3.1.0
+info:
+  title: NEXUS local API
+  version: 1.1.0
+  description: |
+    Servidor HTTP de NEXUS (agente local con herramientas, RAG híbrido, verificación
+    y enrutado de proveedores). Todas las rutas `/api/*` aceptan autenticación por
+    archivo de usuarios (`NEXUS_AUTH_FILE`) con `Authorization: Bearer <token>`.
+    Las rutas administrativas exigen además rol `admin` o el token
+    `X-Nexus-Admin-Token` cuando se configura `NEXUS_ADMIN_TOKEN`.
+    El chat con un proveedor de pago (`engine.kind == "api"`) exige
+    `X-Nexus-Api-Token` = `NEXUS_API_TOKEN`.
+  license:
+    name: MIT
+servers:
+  - url: http://127.0.0.1:8080
+    description: Servidor local por defecto
+security:
+  - bearerAuth: []
+  - {}
+tags:
+  - name: salud
+  - name: chat
+  - name: documentos
+  - name: memoria
+  - name: administracion
+  - name: historial
+paths:
+  /api/health:
+    get:
+      tags: [salud]
+      summary: Liveness sin dependencias
+      security: []
+      responses:
+        "200":
+          description: Servicio vivo
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status: { type: string, example: ok }
+                  engine: { type: boolean }
+                  docs: { type: integer }
+                  version: { type: string }
+  /api/ready:
+    get:
+      tags: [salud]
+      summary: Readiness (motor e índice cargados)
+      security: []
+      responses:
+        "200": { description: Listo }
+        "503": { description: Todavía no listo }
+  /api/status:
+    get:
+      tags: [salud]
+      summary: Estado del motor, del índice y de las tareas
+      responses:
+        "200": { description: Estado }
+        "401": { description: Token inválido }
+  /api/metrics:
+    get:
+      tags: [salud]
+      summary: Métricas en formato de texto Prometheus
+      security: []
+      responses:
+        "200":
+          description: Métricas
+          content:
+            text/plain:
+              schema: { type: string }
+  /api/chat:
+    post:
+      tags: [chat]
+      summary: Conversación con streaming SSE
+      description: |
+        Devuelve `text/event-stream` con eventos `start`, `tool`, `candidate`,
+        `meta`, `route`, `token`, `done` y `error`. Máximo 4 peticiones
+        concurrentes (503 + `Retry-After` si se supera).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [message]
+              properties:
+                message: { type: string, maxLength: 8000 }
+                history:
+                  type: array
+                  maxItems: 12
+                  items:
+                    type: object
+                    required: [role, content]
+                    properties:
+                      role: { type: string, enum: [user, assistant] }
+                      content: { type: string, maxLength: 4000 }
+                k: { type: integer, minimum: 1, maximum: 10 }
+      responses:
+        "200":
+          description: Flujo SSE
+          content:
+            text/event-stream:
+              schema: { type: string }
+        "400": { description: Petición inválida }
+        "401": { description: Token de API inválido }
+        "429": { description: Límite temporal excedido }
+        "503": { description: Servidor ocupado o sin motor }
+  /api/tasks:
+    get:
+      tags: [administracion]
+      summary: Estado de las tareas de entrenamiento y evaluación
+      responses:
+        "200": { description: Tareas }
+        "403": { description: Requiere administrador }
+  /api/tasks/cancel:
+    post:
+      tags: [administracion]
+      summary: Cancela una tarea en curso
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [task]
+              properties:
+                task: { type: string, enum: [train, eval] }
+      responses:
+        "200": { description: Cancelada }
+        "400": { description: Tarea desconocida }
+        "403": { description: Requiere administrador }
+        "409": { description: No estaba en curso }
+  /api/train:
+    post:
+      tags: [administracion]
+      summary: Lanza un entrenamiento incremental
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                additional_steps: { type: integer, minimum: 1, maximum: 100000, default: 300 }
+      responses:
+        "202": { description: Iniciado }
+        "403": { description: Requiere administrador }
+        "409": { description: Ya hay una tarea en curso }
+  /api/eval:
+    post:
+      tags: [administracion]
+      summary: Lanza la evaluación del checkpoint
+      responses:
+        "202": { description: Iniciada }
+        "403": { description: Requiere administrador }
+  /api/config:
+    get:
+      tags: [administracion]
+      summary: Configuración validada (solo lectura)
+      responses:
+        "200": { description: Configuración }
+        "403": { description: Requiere administrador }
+  /api/users:
+    get:
+      tags: [administracion]
+      summary: Lista usuarios sin exponer hashes
+      responses:
+        "200": { description: Usuarios }
+        "403": { description: Requiere administrador }
+        "409": { description: Autenticación por archivo deshabilitada }
+    post:
+      tags: [administracion]
+      summary: Crea, rota o revoca un usuario
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [action]
+              properties:
+                action: { type: string, enum: [add, rotate, revoke] }
+                name: { type: string }
+                role: { type: string, enum: [user, admin], default: user }
+      responses:
+        "200": { description: Usuario creado o modificado (el token solo se muestra una vez) }
+        "400": { description: Petición inválida }
+        "403": { description: Requiere administrador }
+  /api/docs:
+    get:
+      tags: [documentos]
+      summary: Lista los documentos subidos
+      responses:
+        "200": { description: Documentos }
+        "403": { description: Requiere administrador }
+    post:
+      tags: [documentos]
+      summary: Sube un documento y reconstruye el índice
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                name: { type: string, description: Nombre simple con extensión permitida }
+                text: { type: string }
+                content_base64: { type: string }
+      responses:
+        "201": { description: Documento indexado }
+        "400": { description: Documento inválido }
+        "403": { description: Requiere administrador }
+  /api/docs/delete:
+    post:
+      tags: [documentos]
+      summary: Elimina un documento subido
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name]
+              properties:
+                name: { type: string }
+      responses:
+        "200": { description: Documento eliminado }
+        "400": { description: No encontrado }
+        "403": { description: Requiere administrador }
+  /api/rag/reindex:
+    post:
+      tags: [documentos]
+      summary: Reconstruye el índice RAG
+      responses:
+        "200": { description: Índice reconstruido }
+        "403": { description: Requiere administrador }
+  /api/memory:
+    get:
+      tags: [memoria]
+      summary: Hechos recordados para la identidad autenticada
+      responses:
+        "200": { description: Memoria }
+        "409": { description: Memoria persistente deshabilitada }
+  /api/memory/forget:
+    post:
+      tags: [memoria]
+      summary: Olvida un hecho (o todos) de la identidad autenticada
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                key: { type: string, nullable: true }
+      responses:
+        "200": { description: Memoria actualizada }
+        "409": { description: Memoria persistente deshabilitada }
+  /api/conversations:
+    get:
+      tags: [historial]
+      summary: Lista las conversaciones guardadas
+      responses:
+        "200": { description: Conversaciones }
+        "503": { description: Historial persistente deshabilitado }
+  /api/conversations/{id}:
+    get:
+      tags: [historial]
+      summary: Devuelve una conversación en JSON o Markdown
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+        - name: format
+          in: query
+          schema: { type: string, enum: [json, md], default: json }
+      responses:
+        "200": { description: Conversación }
+        "404": { description: No encontrada }
+        "503": { description: Historial persistente deshabilitado }
+    delete:
+      tags: [historial]
+      summary: Elimina una conversación de la identidad autenticada
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "200": { description: Eliminada }
+        "404": { description: No encontrada }
+        "503": { description: Historial persistente deshabilitado }
+  /api/openapi.yaml:
+    get:
+      tags: [administracion]
+      summary: Esta especificación
+      security: []
+      responses:
+        "200":
+          description: OpenAPI 3.1
+          content:
+            text/yaml:
+              schema: { type: string }
+  /api/download/{name}:
+    get:
+      tags: [administracion]
+      summary: Descarga artefactos de runs (solo administrador)
+      parameters:
+        - name: name
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "200": { description: Archivo }
+        "403": { description: Requiere administrador }
+        "404": { description: No encontrado }
+  /api/run/{name}:
+    get:
+      tags: [administracion]
+      summary: Consulta el resultado de una tarea (solo administrador)
+      parameters:
+        - name: name
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "200": { description: Resultado }
+        "403": { description: Requiere administrador }
+        "404": { description: No encontrado }
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      description: Token de usuario emitido por `nexus/src/auth.py add`

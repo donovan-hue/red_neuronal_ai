@@ -1,4 +1,11 @@
-"""BM25 y caché persistente comprimida del corpus indexado."""
+"""BM25 + vectores dispersos con hash (busqueda hibrida) y cache persistente.
+
+- ``rag.mode = hybrid`` combina BM25 y similitud coseno de vectores con hash de
+  tokens (sin dependencias externas) y fusiona por rango recíproco.
+- Cada fragmento tiene un ``id`` estable para poder citarlo.
+- La cache se invalida por huella SHA-256 de todas las fuentes, incluidas las
+  subidas a ``docs/uploads``.
+"""
 from __future__ import annotations
 
 import gzip
@@ -9,38 +16,84 @@ import os
 import re
 import tempfile
 import threading
+from collections import Counter
+from html.parser import HTMLParser
 
 import numpy as np
-from collections import Counter
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 WORD = re.compile(r"[a-záéíóúüñ0-9']+", re.I)
 _CACHE = {}
 _CACHE_LOCK = threading.RLock()
+HASH_DIMS = 512
 
 
 def tokenize(text):
     return [word.lower() for word in WORD.findall(text)]
 
 
-def _source_fingerprint(cfg):
-    data_dir = os.path.join(ROOT, cfg["data"]["dir"])
+class _HTMLText(HTMLParser):
+    SKIP = {"script", "style", "noscript"}
+
+    def __init__(self):
+        super().__init__()
+        self.parts, self.skip = [], 0
+
+    def handle_starttag(self, tag, attrs):
+        if tag in self.SKIP:
+            self.skip += 1
+
+    def handle_endtag(self, tag):
+        if tag in self.SKIP and self.skip:
+            self.skip -= 1
+
+    def handle_data(self, data):
+        if not self.skip:
+            self.parts.append(data)
+
+    def text(self):
+        return re.sub(r"\s+", " ", " ".join(self.parts)).strip()
+
+
+def html_to_text(raw):
+    parser = _HTMLText()
+    parser.feed(raw)
+    parser.close()
+    return parser.text()
+
+
+def _source_paths(cfg):
     paths = []
+    data_dir = os.path.join(ROOT, cfg["data"]["dir"])
     if os.path.isdir(data_dir):
-        paths.extend(os.path.join(data_dir, name) for name in os.listdir(data_dir) if name.endswith(".txt"))
-    extra = os.path.join(ROOT, "docs", "knowledge.jsonl")
-    if os.path.isfile(extra):
-        paths.append(extra)
+        paths.extend(os.path.join(data_dir, name) for name in sorted(os.listdir(data_dir))
+                     if name.endswith(".txt"))
+    for extra in (os.path.join(ROOT, "docs", "knowledge.jsonl"),):
+        if os.path.isfile(extra):
+            paths.append(extra)
+    uploads = os.path.join(ROOT, "docs", "uploads")
+    if os.path.isdir(uploads):
+        paths.extend(os.path.join(uploads, name) for name in sorted(os.listdir(uploads))
+                     if name.lower().endswith((".txt", ".md", ".html", ".htm", ".jsonl")))
+    return paths
+
+
+def _source_fingerprint(cfg):
     sig = []
-    for path in sorted(paths):
+    for path in _source_paths(cfg):
         digest = hashlib.sha256()
         with open(path, "rb") as stream:
             for block in iter(lambda: stream.read(1024 * 1024), b""):
                 digest.update(block)
         sig.append((os.path.relpath(path, ROOT), digest.hexdigest()))
     payload = {"files": sig, "chunk_chars": cfg["rag"]["chunk_chars"],
-               "overlap": cfg["rag"].get("overlap", 0)}
+               "overlap": cfg["rag"].get("overlap", 0),
+               "mode": cfg["rag"].get("mode", "hybrid")}
     return hashlib.sha256(json.dumps(payload, sort_keys=True).encode()).hexdigest()
+
+
+def _doc_id(src, index, text):
+    return hashlib.sha1(f"{src}|{index}|{text[:200]}".encode()).hexdigest()[:12]
 
 
 def _docs_from_books(cfg, max_docs=9000):
@@ -65,10 +118,12 @@ def _docs_from_books(cfg, max_docs=9000):
         end = re.search(r"[*]{3,}\s*END (OF|of) THE PROJECT GUTENBERG.*", text, re.S)
         if end:
             text = text[:end.start()]
+        n = 0
         for i in range(0, min(len(text), 1_400_000), step):
             content = re.sub(r"\s+", " ", text[i:i + chunk]).strip()
             if len(content) > 200:
-                out.append({"src": fn, "text": content})
+                out.append({"id": _doc_id(fn, n, content), "src": fn, "text": content})
+                n += 1
                 if len(out) >= max_docs:
                     return out
     return out
@@ -86,8 +141,68 @@ def _docs_from_extra():
             item = json.loads(line)
             if not isinstance(item, dict) or not isinstance(item.get("text"), str):
                 raise ValueError(f"knowledge.jsonl:{line_no}: se esperaba un objeto con campo text")
-            docs.append({"src": str(item.get("src", "knowledge.jsonl")), "text": item["text"]})
+            src = str(item.get("src", "knowledge.jsonl"))
+            docs.append({"id": _doc_id(src, line_no, item["text"]), "src": src, "text": item["text"]})
     return docs
+
+
+def _docs_from_uploads(cfg):
+    folder = os.path.join(ROOT, "docs", "uploads")
+    if not os.path.isdir(folder):
+        return []
+    docs = []
+    chunk = int(cfg["rag"]["chunk_chars"])
+    for name in sorted(os.listdir(folder)):
+        path = os.path.join(folder, name)
+        if not os.path.isfile(path):
+            continue
+        lower = name.lower()
+        try:
+            with open(path, encoding="utf-8", errors="replace") as stream:
+                raw = stream.read()
+        except OSError:
+            continue
+        if lower.endswith((".html", ".htm")):
+            raw = html_to_text(raw)
+        if lower.endswith(".jsonl"):
+            for line_no, line in enumerate(raw.splitlines(), 1):
+                if not line.strip():
+                    continue
+                try:
+                    item = json.loads(line)
+                except json.JSONDecodeError:
+                    continue
+                if isinstance(item, dict) and isinstance(item.get("text"), str):
+                    docs.append({"id": _doc_id(name, line_no, item["text"]),
+                                 "src": f"uploads/{name}", "text": item["text"]})
+            continue
+        text = re.sub(r"\s+", " ", raw).strip()
+        for i in range(0, len(text), chunk):
+            content = text[i:i + chunk].strip()
+            if len(content) > 40:
+                docs.append({"id": _doc_id(name, i, content), "src": f"uploads/{name}", "text": content})
+    return docs
+
+
+def hashed_vectors_from_counts(counts_list, dims=HASH_DIMS):
+    """Vector disperso determinista por hashing de tokens (TF con signo)."""
+    matrix = np.zeros((len(counts_list), dims), dtype=np.float32)
+    for row, counts in enumerate(counts_list):
+        if not counts:
+            continue
+        for token, count in counts.items():
+            digest = hashlib.blake2b(token.encode("utf-8"), digest_size=8).digest()
+            bucket = int.from_bytes(digest[:4], "little") % dims
+            sign = 1.0 if digest[4] & 1 else -1.0
+            matrix[row, bucket] += sign * (1.0 + math.log(max(1, count)))
+        norm = float(np.linalg.norm(matrix[row]))
+        if norm:
+            matrix[row] /= norm
+    return matrix
+
+
+def hashed_vectors(token_lists, dims=HASH_DIMS):
+    return hashed_vectors_from_counts([Counter(tokens) for tokens in token_lists], dims)
 
 
 class BM25:
@@ -104,6 +219,8 @@ class BM25:
         self.avgdl = float(self.lens.mean()) if len(self.lens) else 1.0
         self.idf = {word: math.log(1 + (self.N - n + 0.5) / (n + 0.5))
                     for word, n in self.df.items()}
+        self.vectors = hashed_vectors_from_counts(self.tokens)
+        self._bm25_cache = None
 
     def to_payload(self):
         return {"docs": self.docs, "k1": self.k1, "b": self.b,
@@ -122,13 +239,15 @@ class BM25:
         obj.lens = np.asarray(payload["lens"], dtype=np.float64)
         obj.avgdl = float(payload["avgdl"])
         obj.idf = {str(k): float(v) for k, v in payload["idf"].items()}
+        obj.vectors = hashed_vectors_from_counts(obj.tokens)
+        obj._bm25_cache = None
         return obj
 
-    def search(self, query, k=4):
+    def bm25_scores(self, query):
         words = set(tokenize(query))
-        if not words or not self.docs:
-            return []
         scores = np.zeros(self.N, dtype=np.float64)
+        if not words or not self.docs:
+            return scores
         for word in words:
             idf = self.idf.get(word)
             if idf is None:
@@ -138,15 +257,55 @@ class BM25:
                 if freq:
                     denom = freq + self.k1 * (1 - self.b + self.b * self.lens[i] / self.avgdl)
                     scores[i] += idf * freq * (self.k1 + 1) / denom
-        top = np.argsort(-scores)[:max(0, int(k))]
-        return [{"score": float(scores[i]), "src": self.docs[i].get("src", "?"),
-                 "text": self.docs[i]["text"]} for i in top if scores[i] > 0]
+        return scores
+
+    def vector_scores(self, query):
+        words = [w for w in tokenize(query)]
+        if not words or not self.docs:
+            return np.zeros(self.N, dtype=np.float64)
+        vector = hashed_vectors([words])[0]
+        return self.vectors @ vector
+
+    def search(self, query, k=4, mode="hybrid"):
+        """Busqueda lexical, vectorial o hibrida con fusion por rango y reordenamiento."""
+        k = max(0, int(k))
+        if not self.docs or k == 0:
+            return []
+        bm25 = self.bm25_scores(query)
+        if mode == "bm25":
+            top = np.argsort(-bm25)[:k]
+            return [{"score": float(bm25[i]), "id": self.docs[i].get("id", str(i)),
+                     "src": self.docs[i].get("src", "?"), "text": self.docs[i]["text"]}
+                    for i in top if bm25[i] > 0]
+        cosine = self.vector_scores(query)
+        fused = {}
+        for rank, i in enumerate(np.argsort(-bm25)):
+            if bm25[i] <= 0 and rank > 50:
+                break
+            if bm25[i] > 0:
+                fused[int(i)] = fused.get(int(i), 0.0) + 1.0 / (60 + rank)
+        for rank, i in enumerate(np.argsort(-cosine)):
+            if cosine[i] <= 0:
+                break
+            fused[int(i)] = fused.get(int(i), 0.0) + 1.0 / (60 + rank)
+        if not fused:
+            return []
+        words = set(tokenize(query))
+        def coverage(i):
+            doc_words = set(self.tokens[i])
+            return len(words & doc_words) / max(1, len(words))
+        ranked = sorted(fused.items(), key=lambda item: (coverage(item[0]), item[1]), reverse=True)
+        return [{"score": round(float(score) * 100, 4), "id": self.docs[i].get("id", str(i)),
+                 "src": self.docs[i].get("src", "?"), "text": self.docs[i]["text"],
+                 "coverage": round(coverage(i), 3)}
+                for i, score in ranked[:k]]
 
 
 class Index:
     def __init__(self, cfg, rebuild=False):
         self.cfg = cfg
         self.path = os.path.join(ROOT, cfg["rag"]["index"])
+        self.mode = cfg["rag"].get("mode", "hybrid")
         self.fingerprint = _source_fingerprint(cfg)
         os.makedirs(os.path.dirname(self.path), exist_ok=True)
         if not rebuild:
@@ -159,9 +318,12 @@ class Index:
                     return
             except (OSError, ValueError, KeyError, TypeError, json.JSONDecodeError):
                 pass
-        docs = _docs_from_books(cfg) + _docs_from_extra()
+        docs = _docs_from_books(cfg) + _docs_from_extra() + _docs_from_uploads(cfg)
         self.bm = BM25(docs)
         self.docs = docs
+        self.save()
+
+    def save(self):
         payload = {"fingerprint": self.fingerprint, "index": self.bm.to_payload()}
         fd, tmp = tempfile.mkstemp(prefix="rag-", suffix=".tmp", dir=os.path.dirname(self.path))
         try:
@@ -174,14 +336,15 @@ class Index:
                 os.unlink(tmp)
 
     def search(self, query, k=None):
-        return self.bm.search(query, k if k is not None else self.cfg["rag"]["top_k"])
+        return self.bm.search(query, k if k is not None else self.cfg["rag"]["top_k"], self.mode)
 
     def __len__(self):
         return len(self.docs)
 
 
 def get_index(cfg):
-    key = (cfg["rag"]["index"], _source_fingerprint(cfg), cfg["rag"].get("top_k", 4))
+    key = (cfg["rag"]["index"], _source_fingerprint(cfg), cfg["rag"].get("top_k", 4),
+           cfg["rag"].get("mode", "hybrid"))
     with _CACHE_LOCK:
         if key not in _CACHE:
             # Evita retener todas las generaciones obsoletas tras actualizar el corpus.
@@ -192,3 +355,10 @@ def get_index(cfg):
             while len(_CACHE) > 8:
                 del _CACHE[next(iter(_CACHE))]
         return _CACHE[key]
+
+
+def invalidate(cfg):
+    """Fuerza la reconstrucción del índice tras subir o borrar documentos."""
+    with _CACHE_LOCK:
+        _CACHE.clear()
+    return Index(cfg, rebuild=True)

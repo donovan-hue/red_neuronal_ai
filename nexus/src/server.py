@@ -1,23 +1,36 @@
-"""API HTTP de NEXUS. Las operaciones administrativas requieren NEXUS_ADMIN_TOKEN."""
+"""API HTTP de NEXUS. Las operaciones administrativas requieren autenticación.
+
+Incluye: SSE con streaming real, salud/readiness, métricas Prometheus, auditoría
+con rotación, tareas cancelables y persistentes, subida de documentos para RAG,
+gestión de memoria por identidad y administración de claves de usuario.
+"""
 from __future__ import annotations
 
 import copy
-import auth
-import limits
+import gzip
+import hashlib
 import hmac
 import json
+import logging
+import logging.handlers
 import os
-import re
+import signal
 import subprocess
 import sys
 import threading
 import time
-import logging
+import uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
+import auth
+import config as config_module
+import limits
+
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
+from store import AuditLog, ConversationStore, Metrics  # noqa: E402
+
 WEB = (ROOT / "web").resolve()
 CFG_PATH = ROOT / "config.json"
 MAX_BODY = 1_000_000
@@ -26,12 +39,30 @@ _BOOT_LOCK = threading.RLock()
 _TASK_LOCK = threading.Lock()
 _TASKS = {"eval": False, "train": False}
 _TASK_RESULTS = {name: {"state": "idle"} for name in _TASKS}
+_TASK_CANCEL = {name: False for name in _TASKS}
+_PROC: dict[str, object] = {}
 _RATE_LOCK = threading.Lock()
 _RATE = {}
 # Límites por proceso; para varios workers se necesita un limitador compartido.
 _RATE_MAX_ADDRESSES = 10_000
 _CHAT_SLOTS = threading.BoundedSemaphore(4)
 _LOG = logging.getLogger("nexus.security")
+METRICS = Metrics()
+AUDIT = AuditLog(ROOT / "runs" / "audit.jsonl")
+_CONVERSATIONS = {"store": None}
+_LOG_CACHE = {"stamp": None, "records": []}
+_TASK_LOADED = {"done": False}
+
+
+def _reply_error(handler, code, message, extra=None, error_code=None):
+    """Envía un error usando el handler real o un doble de prueba con ``_send``."""
+    method = getattr(handler, "_error", None)
+    if callable(method):
+        return method(code, message, extra=extra, error_code=error_code)
+    payload = {"error": message}
+    if error_code:
+        payload["code"] = error_code
+    return handler._send(code, payload, extra=extra)
 
 
 def _safe_error(exc):
@@ -40,8 +71,7 @@ def _safe_error(exc):
 
 
 def load_cfg():
-    with CFG_PATH.open(encoding="utf-8") as f:
-        return json.load(f)
+    return config_module.load(CFG_PATH)
 
 
 def boot(force=False):
@@ -66,20 +96,33 @@ def boot(force=False):
         return _STATE["agent"]
 
 
+def _train_records(cfg):
+    log_path = ROOT / cfg["train"]["log_file"]
+    try:
+        stat = log_path.stat()
+    except OSError:
+        return []
+    stamp = (stat.st_mtime_ns, stat.st_size)
+    if _LOG_CACHE["stamp"] == stamp:
+        return _LOG_CACHE["records"]
+    records = []
+    if log_path.is_file():
+        with log_path.open(encoding="utf-8", errors="replace") as stream:
+            for line in stream:
+                try:
+                    item = json.loads(line)
+                except json.JSONDecodeError:
+                    continue
+                if isinstance(item, dict):
+                    records.append(item)
+    _LOG_CACHE.update(stamp=stamp, records=records)
+    return records
+
+
 def status():
     cfg = _STATE["cfg"] or load_cfg()
     eng = _STATE["engine"]
-    log_path = ROOT / cfg["train"]["log_file"]
-    records = []
-    if log_path.is_file():
-        with log_path.open(encoding="utf-8", errors="replace") as f:
-            for line in f:
-                try:
-                    item = json.loads(line)
-                    if isinstance(item, dict):
-                        records.append(item)
-                except json.JSONDecodeError:
-                    continue
+    records = _train_records(cfg)
     steps = max((int(row.get("step", 0)) for row in records), default=0)
     train = {"steps_done": steps, "last": records[-1] if records else None,
              "curve": records[::max(1, len(records) // 60)]}
@@ -91,11 +134,21 @@ def status():
                 report = json.load(f)
         except (OSError, json.JSONDecodeError):
             report = None
+    checkpoint = ROOT / cfg["train"]["ckpt"]
     return {"provider": cfg.get("provider"), "engine": eng.info() if eng else None,
-            "error": _STATE["err"], "docs_indexed": len(_STATE["index"]) if _STATE["index"] else 0,
-            "config": {"model": cfg["model"], "agent": cfg["agent"]}, "train": train,
-            "eval": report, "admin_enabled": bool(os.environ.get("NEXUS_ADMIN_TOKEN")),
-            "api_token_configured": bool(os.environ.get("NEXUS_API_TOKEN"))}
+            "error": _STATE["err"],
+            "docs_indexed": len(_STATE["index"]) if _STATE["index"] else 0,
+            "config": {"model": cfg["model"], "agent": cfg["agent"], "rag": cfg["rag"]},
+            "train": train, "eval": report,
+            "checkpoint": {"present": checkpoint.is_file(),
+                           "size": checkpoint.stat().st_size if checkpoint.is_file() else 0,
+                           "notes": (records[-1].get("notes") if records else None)},
+            "admin_enabled": bool(os.environ.get("NEXUS_ADMIN_TOKEN")),
+            "api_token_configured": bool(os.environ.get("NEXUS_API_TOKEN")),
+            "budget": {"daily_token_limit": os.environ.get("NEXUS_API_DAILY_TOKEN_LIMIT", ""),
+                       "daily_call_limit": os.environ.get("NEXUS_API_DAILY_CALL_LIMIT", "")},
+            "tasks": _task_snapshot(),
+            "metrics": METRICS.snapshot()}
 
 
 def _authorized(handler):
@@ -104,6 +157,17 @@ def _authorized(handler):
     expected = os.environ.get("NEXUS_ADMIN_TOKEN", "")
     supplied = handler.headers.get("X-Nexus-Admin-Token", "")
     return bool(expected) and hmac.compare_digest(supplied, expected)
+
+
+def _admin_configured():
+    return bool(os.environ.get("NEXUS_ADMIN_TOKEN") or os.environ.get("NEXUS_AUTH_FILE"))
+
+
+def _identity(handler):
+    principal = getattr(handler, "principal", None) or {}
+    if principal.get("name"):
+        return principal["name"]
+    return "anon:" + str(getattr(handler, "client_address", ("?", 0))[0])
 
 
 def _rate_allowed(address, limit):
@@ -132,6 +196,10 @@ def _rate_allowed(address, limit):
         return True
 
 
+def _rate_bucket(handler, bucket, limit):
+    return _rate_allowed((str(getattr(handler, "client_address", ("?", 0))[0]), _identity(handler), bucket), limit)
+
+
 def _json_body(handler):
     raw_length = handler.headers.get("Content-Length", "0")
     try:
@@ -146,27 +214,109 @@ def _json_body(handler):
         raise ValueError("JSON inválido") from None
     if not isinstance(value, dict):
         raise ValueError("se esperaba un objeto JSON")
+    handler._body_read = True
     return value
 
 
+def _conversation_store():
+    path = os.environ.get("NEXUS_CONVERSATION_DB", "")
+    if not path:
+        return None
+    if _CONVERSATIONS["store"] is None:
+        _CONVERSATIONS["store"] = ConversationStore(path)
+    return _CONVERSATIONS["store"]
+
+
+def _task_state_path():
+    return ROOT / "runs" / "tasks.json"
+
+
+def _load_task_state():
+    path = _task_state_path()
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return
+    if not isinstance(data, dict):
+        return
+    for name in _TASKS:
+        item = data.get(name)
+        if isinstance(item, dict):
+            if item.get("state") == "running":
+                item.update(state="interrupted", finished_at=time.time())
+            _TASK_RESULTS[name] = item
+
+
+def _save_task_state():
+    path = _task_state_path()
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        temporary = path.with_suffix(".tmp")
+        temporary.write_text(json.dumps(_TASK_RESULTS, ensure_ascii=False), encoding="utf-8")
+        os.replace(temporary, path)
+    except OSError:
+        return
+
+
+def _task_snapshot():
+    if not _TASK_LOADED["done"]:
+        _load_task_state()
+        _TASK_LOADED["done"] = True
+    with _TASK_LOCK:
+        return copy.deepcopy(_TASK_RESULTS)
+
+
+def _security_headers(handler):
+    headers = {
+        "X-Content-Type-Options": "nosniff",
+        "X-Frame-Options": "DENY",
+        "Referrer-Policy": "no-referrer",
+        "Permissions-Policy": "geolocation=(), microphone=(), camera=()",
+        "Content-Security-Policy": ("default-src 'self'; script-src 'self'; style-src 'self'; "
+                                    "img-src 'self' data:; connect-src 'self'; "
+                                    "base-uri 'none'; form-action 'self'; frame-ancestors 'none'"),
+    }
+    if os.environ.get("NEXUS_HTTPS") == "1":
+        headers["Strict-Transport-Security"] = "max-age=31536000; includeSubDomains"
+    return headers
+
+
 class Handler(BaseHTTPRequestHandler):
-    server_version = "NEXUS/1.0"
+    server_version = "NEXUS/1.1"
+    protocol_version = "HTTP/1.1"
 
     def log_message(self, *_args):
         return
 
-    def _send(self, code, body, content_type="application/json", extra=None):
+    # ---------- utilidades de respuesta ----------
+    def _send(self, code, body, content_type="application/json", extra=None, cache=None,
+              compressible=False):
         data = body if isinstance(body, bytes) else json.dumps(body, ensure_ascii=False).encode("utf-8")
+        headers = {"Cache-Control": cache or "no-store",
+                   "X-Request-Id": getattr(self, "_request_id", "-")}
+        headers.update(_security_headers(self))
+        if compressible and len(data) > 1024 and "gzip" in self.headers.get("Accept-Encoding", ""):
+            data = gzip.compress(data, compresslevel=6)
+            headers["Content-Encoding"] = "gzip"
+        headers.update(extra or {})
         self.send_response(code)
-        self.send_header("Content-Type", content_type + "; charset=utf-8")
+        self.send_header("Content-Type", content_type + ("; charset=utf-8" if isinstance(content_type, str) and "charset" not in content_type else ""))
         self.send_header("Content-Length", str(len(data)))
-        self.send_header("Cache-Control", "no-store")
-        self.send_header("X-Content-Type-Options", "nosniff")
-        self.send_header("Content-Security-Policy", "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'")
-        for key, value in (extra or {}).items():
+        for key, value in headers.items():
             self.send_header(key, value)
         self.end_headers()
-        self.wfile.write(data)
+        if self.command != "HEAD":
+            self.wfile.write(data)
+        METRICS.inc("nexus_http_requests_total", path=self.path.split("?")[0], code=str(code))
+
+    def _error(self, code, message, extra=None, error_code=None):
+        if self.command in ("POST", "PUT", "PATCH") and not getattr(self, "_body_read", False):
+            # No se consumió el cuerpo: cerrar la conexión evita desincronizar keep-alive.
+            self.close_connection = True
+        payload = {"error": message}
+        if error_code:
+            payload["code"] = error_code
+        self._send(code, payload, extra=extra)
 
     def _safe_file(self, base, relative):
         target = (base / relative).resolve()
@@ -183,21 +333,43 @@ class Handler(BaseHTTPRequestHandler):
         try:
             self.principal = auth.authenticate(auth_file, self.headers.get("Authorization", ""))
         except auth.AuthConfigError:
-            self._send(503, {"error": "configuración de autenticación no disponible"})
+            self._error(503, "configuración de autenticación no disponible")
             return False
         if self.principal is None:
-            if not _rate_allowed((self.client_address[0], "auth"), 30):
-                self._send(429, {"error": "límite temporal de autenticación excedido"}, extra={"Retry-After": "60"})
+            if not _rate_bucket(self, "auth", 30):
+                AUDIT.write("auth_rate_limited", ip=self.client_address[0])
+                self._error(429, "límite temporal de autenticación excedido", extra={"Retry-After": "60"})
                 return False
-            self._send(401, {"error": "credencial de usuario inválida", "code": "NEXUS_USER_AUTH_REQUIRED"},
-                       extra={"WWW-Authenticate": "Bearer"})
+            AUDIT.write("auth_denied", ip=self.client_address[0], path=path)
+            self._error(401, "credencial de usuario inválida", extra={"WWW-Authenticate": "Bearer"},
+                        error_code="NEXUS_USER_AUTH_REQUIRED")
             return False
         return True
 
+    def _admin_guard(self, action):
+        if not _rate_bucket(self, "admin", 10):
+            self._error(429, "límite temporal de solicitudes excedido", extra={"Retry-After": "60"})
+            return False
+        if not _authorized(self):
+            _LOG.warning("admin_denied action=%s", action)
+            AUDIT.write("admin_denied", action=action, ip=self.client_address[0])
+            self._error(403, "operación administrativa deshabilitada o token inválido")
+            return False
+        return True
+
+    # ---------- GET ----------
     def do_GET(self):
+        self._begin()
         path = self.path.split("?", 1)[0]
         if not self._authenticate_api(path):
             return
+        try:
+            self._route_get(path)
+        except Exception as exc:
+            _LOG.exception("error GET %s", path)
+            self._error(500, _safe_error(exc))
+
+    def _route_get(self, path):
         if path == "/api/status":
             try:
                 result = status()
@@ -206,144 +378,241 @@ class Handler(BaseHTTPRequestHandler):
                     result["admin_enabled"] = self.principal["role"] == "admin"
                 self._send(200, result)
             except Exception as exc:
-                self._send(500, {"error": _safe_error(exc)})
+                self._error(500, _safe_error(exc))
+            return
+        if path == "/api/health":
+            eng = _STATE["engine"]
+            self._send(200, {"status": "ok", "engine": bool(eng),
+                             "docs": len(_STATE["index"]) if _STATE["index"] else 0,
+                             "version": self.server_version})
+            return
+        if path == "/api/ready":
+            eng = _STATE["engine"]
+            ready = bool(eng) and _STATE["index"] is not None
+            self._send(200 if ready else 503, {"ready": ready,
+                                               "engine": bool(eng),
+                                               "index": _STATE["index"] is not None,
+                                               "error": _STATE["err"]})
+            return
+        if path == "/api/metrics":
+            self._send(200, METRICS.render().encode("utf-8"), "text/plain; version=0.0.4")
             return
         if path == "/api/tasks":
-            if not _rate_allowed((self.client_address[0], "admin"), 10):
-                self._send(429, {"error": "límite temporal de solicitudes excedido"}, extra={"Retry-After": "60"})
+            if not self._admin_guard("tasks"):
                 return
-            if not _authorized(self):
-                _LOG.warning("admin_denied action=tasks")
-                self._send(403, {"error": "operación administrativa deshabilitada o token inválido"})
-                return
-            with _TASK_LOCK:
-                results = copy.deepcopy(_TASK_RESULTS)
-            self._send(200, results)
+            self._send(200, _task_snapshot())
             return
         if path == "/api/config":
-            cfg = load_cfg()
-            self._send(200, cfg)
+            if os.environ.get("NEXUS_AUTH_FILE"):
+                # cualquier usuario autenticado puede leer la configuración pública
+                pass
+            elif os.environ.get("NEXUS_ADMIN_TOKEN") and not self._admin_guard("config"):
+                return
+            self._send(200, load_cfg())
+            return
+        if path == "/api/users":
+            if not self._admin_guard("users"):
+                return
+            self._users_list()
+            return
+        if path == "/api/docs":
+            if not self._admin_guard("docs_list"):
+                return
+            self._docs_list()
+            return
+        if path == "/api/memory":
+            self._memory_list()
+            return
+        if path.startswith("/api/conversations"):
+            self._conversations_get(path)
+            return
+        if path == "/api/openapi.yaml":
+            spec = ROOT / "docs" / "openapi.yaml"
+            if not spec.is_file():
+                self._error(404, "especificación no disponible")
+                return
+            self._send(200, spec.read_bytes(), "text/yaml")
             return
         if path in ("/", "/index.html"):
             target = WEB / "index.html"
         elif path.startswith("/api/download/") or path.startswith("/api/run/"):
-            if not _rate_allowed((self.client_address[0], "admin"), 10):
-                self._send(429, {"error": "límite temporal de solicitudes excedido"}, extra={"Retry-After": "60"})
-                return
-            if not _authorized(self):
-                _LOG.warning("admin_denied action=download")
-                self._send(403, {"error": "operación administrativa deshabilitada o token inválido"})
+            if not self._admin_guard("download"):
                 return
             prefix = "/api/download/" if path.startswith("/api/download/") else "/api/run/"
             name = path[len(prefix):]
             if not name or Path(name).name != name:
-                self._send(400, {"error": "ruta inválida"})
+                self._error(400, "ruta inválida")
                 return
             target = self._safe_file(ROOT / "runs", name)
             if target is None:
-                self._send(400, {"error": "ruta inválida"})
+                self._error(400, "ruta inválida")
                 return
             if not target.is_file():
-                self._send(404, {"error": "no existe"})
+                self._error(404, "no existe")
                 return
             content_type = "application/octet-stream" if prefix.endswith("download/") else "text/plain"
             extra = {"Content-Disposition": f'attachment; filename="{name}"'} if prefix.endswith("download/") else None
             _LOG.warning("admin_download name=%s", repr(name))
+            AUDIT.write("admin_download", name=name, ip=self.client_address[0])
             self._send(200, target.read_bytes(), content_type, extra)
             return
         else:
             relative = path.lstrip("/")
             target = self._safe_file(WEB, relative)
             if target is None:
-                self._send(404, {"error": "404"})
+                self._error(404, "404")
                 return
         if target.is_file():
+            data = target.read_bytes()
             suffix = target.suffix.lower()
             content_type = {".css": "text/css", ".js": "application/javascript",
-                            ".html": "text/html", ".svg": "image/svg+xml"}.get(suffix, "application/octet-stream")
-            self._send(200, target.read_bytes(), content_type)
+                            ".html": "text/html", ".svg": "image/svg+xml",
+                            ".json": "application/json", ".ico": "image/x-icon",
+                            ".woff2": "font/woff2"}.get(suffix, "application/octet-stream")
+            etag = '"' + hashlib.sha256(data).hexdigest()[:20] + '"'
+            if self.headers.get("If-None-Match") == etag:
+                self.send_response(304)
+                self.send_header("ETag", etag)
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+                return
+            self._send(200, data, content_type,
+                       extra={"ETag": etag, "Vary": "Accept-Encoding"},
+                       cache="public, max-age=300", compressible=True)
         else:
-            self._send(404, {"error": "404"})
+            self._error(404, "404")
 
+    # ---------- POST ----------
     def do_POST(self):
+        self._begin()
         path = self.path.split("?", 1)[0]
         if not self._authenticate_api(path):
             return
-        if path in ("/api/train", "/api/eval"):
-            if not _rate_allowed((self.client_address[0], "admin"), 10):
-                self._send(429, {"error": "límite temporal de solicitudes excedido"}, extra={"Retry-After": "60"})
-                return
-            if not _authorized(self):
-                _LOG.warning("admin_denied action=%s", path)
-                self._send(403, {"error": "operación administrativa deshabilitada o token inválido"})
+        if path in ("/api/train", "/api/eval", "/api/tasks/cancel", "/api/docs",
+                    "/api/docs/delete", "/api/rag/reindex", "/api/users"):
+            if not self._admin_guard(path):
                 return
         elif path == "/api/chat":
-            if not _rate_allowed((self.client_address[0], "chat"), 10):
-                self._send(429, {"error": "límite temporal de solicitudes excedido"}, extra={"Retry-After": "60"})
+            if not _rate_bucket(self, "chat", 10):
+                self._error(429, "límite temporal de solicitudes excedido", extra={"Retry-After": "60"})
                 return
         try:
             req = _json_body(self)
         except ValueError as exc:
-            self._send(400, {"error": str(exc)})
+            self._error(400, str(exc))
             return
+        try:
+            self._route_post(path, req)
+        except ConnectionError:
+            return
+        except Exception as exc:
+            _LOG.exception("error POST %s", path)
+            self._error(500, _safe_error(exc))
+
+    def _route_post(self, path, req):
         if path == "/api/chat":
             self.chat(req)
         elif path in ("/api/train", "/api/eval"):
             if path == "/api/train":
                 additional = req.get("additional_steps", 300)
                 if isinstance(additional, bool) or not isinstance(additional, int) or not 1 <= additional <= 100_000:
-                    self._send(400, {"error": "additional_steps debe estar entre 1 y 100000"})
+                    self._error(400, "additional_steps debe estar entre 1 y 100000")
                     return
                 started = _start_task("train", additional)
             else:
                 started = _start_task("eval", None)
             _LOG.warning("admin_task action=%s started=%s", path, started)
+            AUDIT.write("admin_task", action=path, started=started, identity=_identity(self))
             self._send(202 if started else 409, {"started": started})
-        elif path == "/api/config":
-            self._send(405, {"error": "configuración de solo lectura; edite config.json fuera del servidor"},
-                       extra={"Allow": "GET"})
+        elif path == "/api/tasks/cancel":
+            name = req.get("task")
+            if name not in _TASKS:
+                self._error(400, "tarea desconocida")
+                return
+            cancelled = _cancel_task(name)
+            AUDIT.write("admin_task_cancel", task=name, cancelled=cancelled, identity=_identity(self))
+            self._send(200 if cancelled else 409, {"cancelled": cancelled})
+        elif path == "/api/docs":
+            self._doc_upload(req)
+        elif path == "/api/docs/delete":
+            self._doc_delete(req)
+        elif path == "/api/rag/reindex":
+            self._reindex()
+        elif path == "/api/users":
+            self._users_post(req)
+        elif path == "/api/memory/forget":
+            self._memory_forget(req)
         else:
-            self._send(404, {"error": "404"})
+            self._error(404, "404")
 
+    # ---------- DELETE ----------
+    def do_DELETE(self):
+        self._begin()
+        path = self.path.split("?", 1)[0]
+        if not self._authenticate_api(path):
+            return
+        if path.startswith("/api/conversations/"):
+            store = _conversation_store()
+            if store is None:
+                self._error(503, "historial persistente deshabilitado")
+                return
+            conversation_id = path.rsplit("/", 1)[-1]
+            deleted = store.delete(_identity(self), conversation_id)
+            self._send(200 if deleted else 404, {"deleted": deleted})
+            return
+        self._error(404, "404")
+
+    def do_HEAD(self):
+        self.do_GET()
+
+    def _begin(self):
+        self._request_id = uuid.uuid4().hex[:12]
+        self.principal = getattr(self, "principal", None)
+        self._client_gone = False
+        self._body_read = False
+
+    # ---------- chat ----------
     def chat(self, req):
         q = req.get("message")
         history = req.get("history", [])
         if not isinstance(q, str) or not q.strip() or len(q) > 8000:
-            self._send(400, {"error": "message debe ser texto de 1 a 8000 caracteres"})
+            _reply_error(self, 400, "message debe ser texto de 1 a 8000 caracteres")
             return
         if not isinstance(history, list) or len(history) > 12:
-            self._send(400, {"error": "history debe ser una lista de hasta 12 mensajes"})
+            _reply_error(self, 400, "history debe ser una lista de hasta 12 mensajes")
             return
         requested_k = req.get("k")
         if requested_k is not None and (isinstance(requested_k, bool) or not isinstance(requested_k, int)
                                         or not 1 <= requested_k <= 10):
-            self._send(400, {"error": "k debe ser un entero entre 1 y 10"})
+            _reply_error(self, 400, "k debe ser un entero entre 1 y 10")
             return
         clean_history = []
         for item in history:
             if not isinstance(item, dict) or item.get("role") not in ("user", "assistant") or not isinstance(item.get("content"), str):
-                self._send(400, {"error": "mensaje de historial inválido"})
+                _reply_error(self, 400, "mensaje de historial inválido")
                 return
             clean_history.append({"role": item["role"], "content": item["content"][:4000]})
         try:
             agent = boot()
         except Exception as exc:
-            self._send(503, {"error": "no se pudo iniciar NEXUS", "detail": _safe_error(exc)})
+            _reply_error(self, 503, "no se pudo iniciar NEXUS", error_code="NEXUS_BOOT_FAILED")
+            _LOG.exception("boot failed: %s", _safe_error(exc))
             return
         if _STATE["engine"] and _STATE["engine"].kind == "api":
             expected = os.environ.get("NEXUS_API_TOKEN", "")
             if not expected:
-                self._send(503, {"error": "para exponer un proveedor de pago configura NEXUS_API_TOKEN"})
+                _reply_error(self, 503, "para exponer un proveedor de pago configura NEXUS_API_TOKEN")
                 return
             supplied = self.headers.get("X-Nexus-Api-Token", "")
             if not hmac.compare_digest(supplied, expected):
-                self._send(401, {"error": "token de API inválido"})
+                _reply_error(self, 401, "token de API inválido")
                 return
         if not _CHAT_SLOTS.acquire(blocking=False):
-            self._send(503, {"error": "servidor ocupado; intenta de nuevo"},
-                       extra={"Retry-After": "5"})
+            _reply_error(self, 503, "servidor ocupado; intenta de nuevo", extra={"Retry-After": "5"})
             return
         request_memory = None
+        METRICS.inc("nexus_chats_total")
+        METRICS.gauge("active_chats", METRICS.gauges.get("active_chats", 0) + 1)
         try:
             if agent is not None:
                 # No existe identidad de usuario autenticada: no compartir memoria
@@ -352,26 +621,41 @@ class Handler(BaseHTTPRequestHandler):
                 cfg = copy.deepcopy(agent.cfg)
                 cfg["agent"]["memory_db"] = ""
                 cfg["agent"]["trajectory_exemplars"] = 0
-                request_memory = AG.T.Memory(":memory:")
-                agent = AG.Agent(cfg, agent.engine, index=agent.index, memory=request_memory)
+                request_memory = AG.T.Memory(":memory:", identity=_identity(self))
+                agent = AG.Agent(cfg, agent.engine, index=agent.index, memory=request_memory,
+                                 identity=_identity(self))
             self._stream_chat(agent, q, clean_history, requested_k)
         finally:
             if request_memory is not None:
                 request_memory.c.close()
             _CHAT_SLOTS.release()
+            METRICS.gauge("active_chats", max(0, METRICS.gauges.get("active_chats", 1) - 1))
 
     def _stream_chat(self, agent, q, clean_history, requested_k):
         self.send_response(200)
         self.send_header("Content-Type", "text/event-stream; charset=utf-8")
         self.send_header("Cache-Control", "no-cache, no-transform")
         self.send_header("X-Accel-Buffering", "no")
-        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("X-Request-Id", getattr(self, "_request_id", "-"))
+        self.send_header("Connection", "close")
+        self.close_connection = True
+        for key, value in _security_headers(self).items():
+            self.send_header(key, value)
         self.end_headers()
 
         def emit(event):
+            if self._client_gone:
+                raise ConnectionResetError("cliente desconectado")
             data = f"data: {json.dumps(event, ensure_ascii=False)}\n\n".encode("utf-8")
-            self.wfile.write(data)
-            self.wfile.flush()
+            try:
+                self.wfile.write(data)
+                self.wfile.flush()
+            except OSError as exc:
+                self._client_gone = True
+                raise ConnectionResetError("cliente desconectado") from exc
+
+        def on_token(text):
+            emit({"type": "token", "text": text})
 
         try:
             if agent is None:
@@ -379,26 +663,203 @@ class Handler(BaseHTTPRequestHandler):
                 return
             emit({"type": "start", "engine": _STATE["engine"].info()})
             result = agent.solve(q.strip(), history=clean_history,
-                                 k=requested_k, emit=lambda event: emit({
+                                 k=requested_k, on_token=on_token,
+                                 emit=lambda event: emit({
                                      "type": "tool" if event["type"] == "action" else event["type"],
                                      **{key: val for key, val in event.items() if key != "type"}}))
             answer = result["answer"]
-            # No es generación token a token, pero conserva el contrato SSE de la interfaz.
-            for offset in range(0, len(answer), 28):
-                emit({"type": "token", "text": answer[offset:offset + 28]})
+            usage = getattr(_STATE["engine"], "last_usage", None)
+            if isinstance(usage, dict):
+                METRICS.inc("nexus_model_tokens_total", usage.get("in", 0), direction="in")
+                METRICS.inc("nexus_model_tokens_total", usage.get("out", 0), direction="out")
+            cost = getattr(_STATE["engine"], "last_cost", 0) or 0
+            if cost:
+                METRICS.inc("nexus_provider_cost_usd_total", cost)
+            store = _conversation_store()
+            conversation_id = getattr(self, "_conversation_id", None)
+            if store is not None:
+                conversation_id = conversation_id or uuid.uuid4().hex[:16]
+                try:
+                    store.add(_identity(self), conversation_id, "user", q.strip())
+                    store.add(_identity(self), conversation_id, "assistant", answer)
+                except (ValueError, OSError):
+                    _LOG.warning("conversation_store_failed")
             emit({"type": "done", "answer": answer, "trace": result["trace"],
                   "sources": result.get("sources", []), "guarded": result.get("guarded", False),
                   "verify_ok": result["verify_ok"], "verify_note": result["verify_note"],
                   "votes": result.get("votes"), "k": result.get("k"),
-                  "candidates": result.get("candidates", [])})
+                  "candidates": result.get("candidates", []),
+                  "conversation_id": conversation_id,
+                  "usage": usage, "cost_usd": round(float(cost), 6) if cost else 0})
         except (BrokenPipeError, ConnectionResetError):
             return
         except Exception as exc:
-            logging.exception("Error durante la conversación NEXUS")
+            _LOG.exception("Error durante la conversación NEXUS")
+            METRICS.inc("nexus_chat_errors_total", error=type(exc).__name__)
             try:
                 emit({"type": "error", "message": _safe_error(exc)})
             except OSError:
                 pass
+
+    # ---------- documentos ----------
+    def _docs_list(self):
+        import ingest
+        try:
+            files = ingest.listing()
+        except Exception as exc:
+            self._error(500, _safe_error(exc))
+            return
+        self._send(200, {"uploads_dir": str(ingest.UPLOADS), "documents": files,
+                         "docs_indexed": len(_STATE["index"]) if _STATE["index"] else 0})
+
+    def _doc_upload(self, req):
+        import ingest
+        import rag
+        name = req.get("name")
+        try:
+            info = ingest.save(name, text=req.get("text"), content_base64=req.get("content_base64"))
+        except ingest.IngestError as exc:
+            self._error(400, str(exc))
+            return
+        cfg = _STATE["cfg"] or load_cfg()
+        index = rag.get_index(cfg)
+        METRICS.inc("nexus_docs_uploaded_total")
+        AUDIT.write("doc_upload", name=info["name"], identity=_identity(self))
+        self._send(201, {"document": info, "docs_indexed": len(index)})
+
+    def _doc_delete(self, req):
+        import ingest
+        import rag
+        try:
+            info = ingest.delete(req.get("name"))
+        except ingest.IngestError as exc:
+            self._error(400, str(exc))
+            return
+        cfg = _STATE["cfg"] or load_cfg()
+        index = rag.invalidate(cfg)
+        _STATE["index"] = index
+        AUDIT.write("doc_delete", name=info["deleted"], identity=_identity(self))
+        self._send(200, {"deleted": info["deleted"], "docs_indexed": len(index)})
+
+    def _reindex(self):
+        import rag
+        cfg = _STATE["cfg"] or load_cfg()
+        index = rag.invalidate(cfg)
+        _STATE["index"] = index
+        if _STATE["agent"] is not None:
+            _STATE["agent"].index = index
+        AUDIT.write("rag_reindex", identity=_identity(self))
+        self._send(200, {"docs_indexed": len(index)})
+
+    # ---------- memoria ----------
+    def _memory_target(self):
+        cfg = _STATE["cfg"] or load_cfg()
+        path = cfg["agent"].get("memory_db") or ""
+        return path
+
+    def _memory_list(self):
+        path = self._memory_target()
+        if not path:
+            self._error(409, "memoria persistente deshabilitada")
+            return
+        import tools as T
+        memory = T.Memory(str(ROOT / path), identity=_identity(self),
+                          max_facts=int((_STATE["cfg"] or load_cfg())["agent"].get("max_facts", 1000)))
+        try:
+            self._send(200, {"identity": _identity(self), "facts": memory.facts()})
+        finally:
+            memory.close()
+
+    def _memory_forget(self, req):
+        path = self._memory_target()
+        if not path:
+            self._error(409, "memoria persistente deshabilitada")
+            return
+        import tools as T
+        memory = T.Memory(str(ROOT / path), identity=_identity(self))
+        try:
+            removed = memory.forget(req.get("key"))
+        finally:
+            memory.close()
+        AUDIT.write("memory_forget", removed=removed, identity=_identity(self))
+        self._send(200, {"deleted": removed})
+
+    # ---------- conversaciones ----------
+    def _conversations_get(self, path):
+        store = _conversation_store()
+        if store is None:
+            self._error(503, "historial persistente deshabilitado")
+            return
+        parts = path.strip("/").split("/")
+        identity = _identity(self)
+        if len(parts) == 2:
+            self._send(200, {"conversations": store.conversations(identity)})
+            return
+        conversation_id = parts[2]
+        query = self.path.split("?", 1)[1] if "?" in self.path else ""
+        if "format=md" in query:
+            body = store.export_markdown(identity, conversation_id).encode("utf-8")
+            self._send(200, body, "text/markdown",
+                       extra={"Content-Disposition": f'attachment; filename="{conversation_id}.md"'})
+            return
+        self._send(200, {"id": conversation_id, "messages": store.messages(identity, conversation_id)})
+
+    # ---------- usuarios ----------
+    def _users_list(self):
+        path = os.environ.get("NEXUS_AUTH_FILE", "")
+        if not path:
+            self._error(409, "autenticación por archivo no configurada")
+            return
+        try:
+            users = auth.load_users(path)
+        except auth.AuthConfigError as exc:
+            self._error(503, str(exc))
+            return
+        self._send(200, {"users": [{"name": user["name"], "role": user["role"],
+                                    "expires_at": user.get("expires_at")} for user in users]})
+
+    def _users_post(self, req):
+        path = os.environ.get("NEXUS_AUTH_FILE", "")
+        if not path:
+            self._error(409, "autenticación por archivo no configurada")
+            return
+        action = req.get("action")
+        name = req.get("name")
+        try:
+            if action == "add":
+                role = req.get("role", "user")
+                ttl = req.get("ttl_days", 90)
+                token = auth.add_user(path, name, role, ttl)
+            elif action == "rotate":
+                token = auth.rotate_user(path, name, req.get("ttl_days", 90))
+            elif action == "revoke":
+                auth.revoke_user(path, name)
+                token = None
+            else:
+                self._error(400, "action debe ser add, rotate o revoke")
+                return
+        except (ValueError, auth.AuthConfigError) as exc:
+            self._error(400, str(exc))
+            return
+        AUDIT.write("user_" + str(action), name=name, identity=_identity(self))
+        self._send(200, {"action": action, "name": name, "token": token})
+
+
+def _terminate(proc):
+    try:
+        os.killpg(os.getpgid(proc.pid), signal.SIGTERM)
+    except Exception:
+        try:
+            proc.terminate()
+        except Exception:
+            return
+    try:
+        proc.wait(timeout=5)
+    except Exception:
+        try:
+            proc.kill()
+        except Exception:
+            pass
 
 
 def _start_task(name, argument):
@@ -408,14 +869,28 @@ def _start_task(name, argument):
         if name not in _TASKS:
             raise ValueError("tarea desconocida")
         _TASKS[name] = True
-        _TASK_RESULTS[name] = {"state": "running", "started_at": time.time()}
+        _TASK_CANCEL[name] = False
+        _TASK_RESULTS[name] = {"state": "running", "started_at": time.time(), "argument": argument}
+    _save_task_state()
     try:
         threading.Thread(target=_run_task, args=(name, argument), daemon=True).start()
     except Exception:
         with _TASK_LOCK:
             _TASKS[name] = False
             _TASK_RESULTS[name].update(state="failed", finished_at=time.time())
+        _save_task_state()
         raise
+    return True
+
+
+def _cancel_task(name):
+    with _TASK_LOCK:
+        if not _TASKS.get(name):
+            return False
+        _TASK_CANCEL[name] = True
+        proc = _PROC.get(name)
+    if proc is not None:
+        _terminate(proc)
     return True
 
 
@@ -429,19 +904,28 @@ def _run_task(name, argument):
             command.extend(["--additional-steps", str(argument)])
         log_path = ROOT / "runs" / f"{name}.log"
         with log_path.open("a", encoding="utf-8") as log:
-            result = subprocess.run(command, stdout=log, stderr=subprocess.STDOUT, cwd=ROOT,
-                                    timeout=1800 if name == "eval" else 86_400, check=False)
-            returncode = result.returncode
-            state = "succeeded" if returncode == 0 else "failed"
-    except subprocess.TimeoutExpired:
-        state = "timed_out"
-        logging.warning("Tarea %s excedió el tiempo permitido", name)
+            proc = subprocess.Popen(command, stdout=log, stderr=subprocess.STDOUT, cwd=ROOT,
+                                    start_new_session=True)
+            _PROC[name] = proc
+            try:
+                returncode = proc.wait(timeout=1800 if name == "eval" else 86_400)
+            except subprocess.TimeoutExpired:
+                _terminate(proc)
+                state = "timed_out"
+                returncode = getattr(proc, "returncode", None)
+        if state != "timed_out":
+            if _TASK_CANCEL.get(name):
+                state = "cancelled"
+            else:
+                state = "succeeded" if returncode == 0 else "failed"
     except Exception:
         logging.exception("Error al ejecutar la tarea %s", name)
     finally:
+        _PROC.pop(name, None)
         with _TASK_LOCK:
             _TASKS[name] = False
             _TASK_RESULTS[name].update(state=state, finished_at=time.time(), returncode=returncode)
+        _save_task_state()
 
 
 def server_address(cfg):
@@ -451,19 +935,57 @@ def server_address(cfg):
         if not path or not auth.load_users(path):
             raise RuntimeError("modo privado requiere NEXUS_AUTH_FILE con al menos un usuario")
         return "127.0.0.1", port
-    return cfg["server"].get("host", "127.0.0.1"), port
+    host = os.environ.get("NEXUS_HOST") or cfg["server"].get("host", "127.0.0.1")
+    return host, port
+
+
+def setup_logging():
+    (ROOT / "runs").mkdir(parents=True, exist_ok=True)
+    root = logging.getLogger()
+    if any(isinstance(handler, logging.handlers.RotatingFileHandler) for handler in root.handlers):
+        return
+    handler = logging.handlers.RotatingFileHandler(
+        ROOT / "runs" / "nexus.log", maxBytes=2_000_000, backupCount=3, encoding="utf-8")
+    handler.setFormatter(logging.Formatter(
+        '{"ts":"%(asctime)s","level":"%(levelname)s","logger":"%(name)s","msg":%(message)r}'))
+    logging.basicConfig(level=logging.INFO, handlers=[handler])
 
 
 def main():
+    setup_logging()
     (ROOT / "runs").mkdir(parents=True, exist_ok=True)
     cfg = load_cfg()
     host, port = server_address(cfg)
     threading.Thread(target=boot, daemon=True).start()
     server = ThreadingHTTPServer((host, port), Handler)
     server.daemon_threads = True
+
+    def shutdown(signum, _frame):
+        _LOG.info("shutdown signal=%s", signum)
+        threading.Thread(target=server.shutdown, daemon=True).start()
+
+    for sig in (signal.SIGTERM, signal.SIGINT):
+        try:
+            signal.signal(sig, shutdown)
+        except (ValueError, OSError):
+            pass
     print(f"NEXUS escuchando en puerto {port}", flush=True)
-    server.serve_forever()
+    try:
+        server.serve_forever()
+    finally:
+        server.server_close()
+        agent = _STATE.get("agent")
+        if agent is not None:
+            try:
+                agent.close()
+            except Exception:
+                _LOG.exception("no se pudieron cerrar los clientes MCP")
+        for name in list(_PROC):
+            proc = _PROC.get(name)
+            if proc is not None:
+                _terminate(proc)
+    return 0
 
 
 if __name__ == "__main__":
-    main()
+    raise SystemExit(main())

@@ -1,0 +1,145 @@
+import io
+import json
+import sys
+import tarfile
+import threading
+import unittest
+from contextlib import redirect_stdout
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from tempfile import TemporaryDirectory
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "nexus" / "scripts"))
+import backup
+import loadtest
+import restore
+
+
+class OpsScriptsTests(unittest.TestCase):
+    def make_state(self, root: Path):
+        (root / "nexus" / "docs" / "uploads").mkdir(parents=True)
+        (root / "nexus" / "models").mkdir(parents=True)
+        (root / "nexus" / "config.json").write_text('{"server": {}}', encoding="utf-8")
+        (root / "nexus" / "docs" / "uploads" / "nota.txt").write_text("hola", encoding="utf-8")
+        (root / ".nexus_memory.sqlite").write_bytes(b"SQLite format 3\x00")
+        (root / "nexus" / "models" / "manifest.json").write_text('{"weights": "x"}', encoding="utf-8")
+        (root / "nexus" / "models" / "nexus-1.pt").write_bytes(b"PESOS")
+
+    def test_backup_and_restore_roundtrip(self):
+        with TemporaryDirectory() as tmp:
+            work = Path(tmp) / "repo"
+            work.mkdir()
+            self.make_state(work)
+            out = Path(tmp) / "backups"
+            with redirect_stdout(io.StringIO()) as log:
+                self.assertEqual(backup.main(["--root", str(work), "--out", str(out)]), 0)
+            self.assertIn("backup", log.getvalue())
+            archives = list(out.glob("nexus-backup-*.tar.gz"))
+            self.assertEqual(len(archives), 1)
+            with tarfile.open(archives[0], "r:gz") as tar:
+                names = tar.getnames()
+            self.assertIn("nexus/config.json", names)
+            self.assertIn("backup.json", names)
+            self.assertNotIn("nexus/models/nexus-1.pt", names)
+
+            destination = Path(tmp) / "restored"
+            destination.mkdir()
+            self.assertEqual(restore.main([str(archives[0]), "--into", str(destination)]), 0)
+            self.assertEqual((destination / "nexus" / "config.json").read_text(encoding="utf-8"),
+                             '{"server": {}}')
+            self.assertEqual((destination / ".nexus_memory.sqlite").read_bytes(),
+                             b"SQLite format 3\x00")
+            self.assertEqual(restore.main([str(archives[0]), "--into", str(destination)]), 2)
+
+    def test_backup_includes_weights_on_request(self):
+        with TemporaryDirectory() as tmp:
+            work = Path(tmp) / "repo"
+            work.mkdir()
+            self.make_state(work)
+            with redirect_stdout(io.StringIO()):
+                backup.main(["--root", str(work), "--out", str(Path(tmp) / "b"), "--with-models"])
+            archive = next((Path(tmp) / "b").glob("nexus-backup-*.tar.gz"))
+            with tarfile.open(archive, "r:gz") as tar:
+                self.assertIn("nexus/models/nexus-1.pt", tar.getnames())
+
+    def test_backup_prunes_old_archives(self):
+        with TemporaryDirectory() as tmp:
+            out = Path(tmp) / "b"
+            out.mkdir()
+            for index in range(4):
+                old = out / f"nexus-backup-2026010{index}-000000.tar.gz"
+                old.write_bytes(b"x")
+            import os
+            import time
+            for index in range(4):
+                stamp = time.time() - (10 - index)
+                os.utime(out / f"nexus-backup-2026010{index}-000000.tar.gz", (stamp, stamp))
+            removed = backup.prune(out, 2)
+            self.assertEqual(len(removed), 2)
+            self.assertEqual(len(list(out.glob("nexus-backup-*.tar.gz"))), 2)
+
+    def test_restore_rejects_path_traversal(self):
+        with TemporaryDirectory() as tmp:
+            evil = Path(tmp) / "evil.tar.gz"
+            with tarfile.open(evil, "w:gz") as tar:
+                info = tarfile.TarInfo("../escape.txt")
+                info.size = 3
+                tar.addfile(info, io.BytesIO(b"bad"))
+            destination = Path(tmp) / "dest"
+            destination.mkdir()
+            self.assertEqual(restore.main([str(evil), "--into", str(destination)]), 1)
+            self.assertFalse((Path(tmp) / "escape.txt").exists())
+
+    def test_dry_runs_do_not_write(self):
+        with TemporaryDirectory() as tmp:
+            work = Path(tmp) / "repo"
+            work.mkdir()
+            self.make_state(work)
+            out = Path(tmp) / "b"
+            with redirect_stdout(io.StringIO()):
+                self.assertEqual(backup.main(["--root", str(work), "--out", str(out), "--dry-run"]), 0)
+            self.assertFalse(out.exists())
+
+    def test_loadtest_reports_latencies(self):
+        class Handler(BaseHTTPRequestHandler):
+            def do_GET(self):
+                payload = json.dumps({"status": "ok"}).encode()
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(payload)))
+                self.end_headers()
+                self.wfile.write(payload)
+
+            def log_message(self, *_args):
+                return
+
+        server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            with redirect_stdout(io.StringIO()) as log:
+                code = loadtest.main(["--url", f"http://127.0.0.1:{server.server_port}",
+                                      "--requests", "6", "--concurrency", "3"])
+        finally:
+            server.shutdown()
+            server.server_close()
+            thread.join()
+        summary = json.loads(log.getvalue())
+        self.assertEqual(code, 0)
+        self.assertEqual(summary["ok"], 6)
+        self.assertEqual(summary["errors"], 0)
+        self.assertIsNotNone(summary["p95"])
+
+    def test_bench_never_fails_without_model(self):
+        import bench
+        with redirect_stdout(io.StringIO()) as log:
+            code = bench.main(["--json"])
+        self.assertEqual(code, 0)
+        payload = json.loads(log.getvalue())
+        self.assertIn(payload["status"], {"ok", "unavailable"})
+        self.assertIn("rss_kb", payload)
+
+
+if __name__ == "__main__":
+    unittest.main()

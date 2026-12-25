@@ -1,0 +1,143 @@
+name: CI
+
+on:
+  push:
+    branches: ["**"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  lint:
+    name: Estilo y sintaxis
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - run: python -m pip install -r requirements-dev.txt
+      - name: ruff
+        run: python -m ruff check .
+      - name: mypy (módulos tipados)
+        run: python -m mypy
+      - name: ruff format (solo informa)
+        run: python -m ruff format --check . || true
+      - name: JavaScript
+        run: |
+          for file in nexus/web/*.js; do node --check "$file"; done
+      - name: Bash
+        run: |
+          bash -n nexus/run.sh
+          bash -n nexus/get_model.sh
+          bash -n nexus/run-private.sh
+      - name: shellcheck
+        run: shellcheck nexus/run.sh nexus/get_model.sh nexus/run-private.sh || true
+
+  test:
+    name: unittest (Python ${{ matrix.python-version }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.10", "3.11", "3.12", "3.13"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+      - name: Instalar dependencias verificables sin torch
+        run: |
+          python -m pip install -r requirements.txt
+          python -m pip install -r nexus/requirements-termux.txt
+          python -m pip install -r requirements-dev.txt
+      - name: Suite completa
+        run: python -m unittest discover -s tests -v
+      - name: Cobertura
+        if: matrix.python-version == '3.12'
+        run: |
+          python -m coverage run --source=nexus/src -m unittest discover -s tests
+          python -m coverage report --skip-covered
+          python -m coverage xml -o coverage.xml
+      - uses: actions/upload-artifact@v4
+        if: matrix.python-version == '3.12'
+        with:
+          name: coverage
+          path: coverage.xml
+          if-no-files-found: warn
+
+  artifacts:
+    name: Artefactos y contratos
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - run: python -m pip install -r requirements.txt -r nexus/requirements-termux.txt
+      - name: Hash del modelo clásico
+        run: sha256sum -c modelo.npz.sha256
+      - name: Configuración válida
+        run: cd nexus/src && python -c "import config; config.load(); print('config ok')"
+      - name: Arnes determinista
+        run: python nexus_single.py selftest
+      - name: Contratos locales
+        run: python checklist_local/server.py --run
+
+  audit:
+    name: Dependencias
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python -m pip install -r requirements-dev.txt
+      - name: pip-audit
+        run: python -m pip_audit -r requirements.lock -r nexus/requirements-termux.txt
+
+  docker:
+    name: Imagen Docker
+    runs-on: ubuntu-latest
+    needs: [lint, test]
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker build -t nexus:ci .
+      - name: Arranque y healthcheck
+        run: |
+          docker run -d --name nexus-ci -p 8080:8080 nexus:ci
+          for _ in $(seq 1 30); do
+            if curl -fsS http://127.0.0.1:8080/api/health >/dev/null; then break; fi
+            sleep 2
+          done
+          curl -fsS http://127.0.0.1:8080/api/health
+          docker logs nexus-ci
+          docker rm -f nexus-ci
+
+  model:
+    name: Modelo PyTorch (no bloqueante)
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python -m pip install -r nexus/requirements.txt
+      - name: Pruebas del modelo e importación del motor
+        run: |
+          python -m unittest discover -s tests -v
+          python nexus/scripts/bench.py --json

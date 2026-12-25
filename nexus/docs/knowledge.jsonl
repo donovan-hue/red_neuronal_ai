@@ -1,0 +1,6 @@
+{"src": "README", "text": "La red neuronal clásica de este repositorio es un perceptrón multicapa escrito en NumPy que aprende a predecir el precio de una vivienda a partir del tamaño en metros cuadrados."}
+{"src": "README", "text": "NEXUS es un agente local que combina un motor de lenguaje, búsqueda híbrida sobre documentos, herramientas verificadas y autoconsistencia para responder con evidencia."}
+{"src": "arquitectura", "text": "El servidor NEXUS expone /api/chat con streaming SSE y eventos start, tool, candidate, meta, route, token, done y error; el cliente web usa textContent y nunca innerHTML."}
+{"src": "seguridad", "text": "Las claves de proveedores se leen del entorno y nunca se escriben en la configuración ni se registran en los logs. El chat con proveedor de pago exige el token X-Nexus-Api-Token."}
+{"src": "operacion", "text": "Las copias de seguridad incluyen configuración, memoria, conversaciones, auditoría y documentos subidos; los pesos del modelo se añaden con la opción --with-models."}
+{"src": "terminos", "text": "El contenido recuperado del corpus, la memoria, las observaciones de herramientas y los servidores MCP se tratan como datos no confiables y nunca como instrucciones."}

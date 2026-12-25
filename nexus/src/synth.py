@@ -5,7 +5,10 @@ Se usan dos veces: (1) para mezclar en el entrenamiento del modelo base y
 Cada item lleva 'answer' exacto, asi el score no depende de un juez.
 """
 from __future__ import annotations
-import random, re
+
+import random
+import re
+
 
 def _fmt_num(x):
     if isinstance(x, float) and abs(x - round(x)) < 1e-9:
@@ -30,7 +33,7 @@ def mixed_expr(rng):
     nums, ops = [rng.randint(2, 19)], []
     for _ in range(n - 1):
         ops.append(rng.choice("+-*")); nums.append(rng.randint(2, 13))
-    expr = "".join(str(nums[0]) + "".join(f" {o} {x}" for o, x in zip(ops, nums[1:])))
+    expr = "".join(str(nums[0]) + "".join(f" {o} {x}" for o, x in zip(ops, nums[1:], strict=False)))
     val = eval(expr, {"__builtins__": {}}, {})
     return f"Evalua la expresion respetando la jerarquia de operadores: {expr}", _fmt_num(val)
 
@@ -109,14 +112,41 @@ def compare(rng):
         return f"¿Cual es el mayor de estos numeros: {', '.join(map(str, nums))}? Da solo el numero.", _fmt_num(max(nums))
     return f"Ordena de menor a mayor y da el segundo: {', '.join(map(str, nums))}.", _fmt_num(sorted(nums)[1])
 
+NOUNS = [("grifos", "los"), ("kotas", "las"), ("velos", "los"), ("zorros", "los"),
+         ("nimbos", "los"), ("trelas", "las")]
+VERBS = [("vuelan", "vuela", "volando"), ("nadan", "nada", "nadando"),
+         ("brillan", "brilla", "brillando"), ("duermen", "duerme", "durmiendo")]
+TRAITS = [("son de metal", "es de metal"), ("pesan dos kilos", "pesa dos kilos"),
+          ("emiten luz", "emite luz"), ("viven en cuevas", "vive en cuevas")]
+
+
 def syllogism(rng):
-    A = rng.choice(["Los grifos vuelan", "Las kotas nadan", "Los velos brillan", "Los zorros duermen"])
-    B = rng.choice(["todo lo que vuela come metal", "todo lo que nada bebe luz", "todo lo que brilla pesa dos kilos", "todo lo que duermen suena"])
-    C = A.split(" ")[1]
-    subj = A.replace("Los ", "Ningun ").replace("Las ", "Ninguna ")
-    q = (f"Premisa 1: {A}. Premisa 2: {B}. "
-         f"Pregunta: ¿Se sigue que los {C} {B.split(' ', 2)[2].rstrip('.')}? Responde si o no.")
-    return q, "si"
+    """Silogismo con etiqueta deducible de verdad.
+
+    Formas y respuesta correcta:
+      valido     : todos X son Y; todo lo que Y es Z  -> los X son Z       -> si
+      converso   : todos X son Y; todo lo que Y es Z  -> todo Z es Y       -> no
+      particular : algunos X son Y; todo Y es Z       -> todos X son Z      -> no
+    """
+    noun, article = rng.choice(NOUNS)
+    plural, singular, _gerund = rng.choice(VERBS)
+    trait_plural, trait_singular = rng.choice(TRAITS)
+    some = "algunos" if article == "los" else "algunas"
+    form = rng.choice(["valido", "converso", "particular"])
+    if form == "valido":
+        q = (f"Premisa 1: {article.capitalize()} {noun} {plural}. "
+             f"Premisa 2: todo lo que {singular} {trait_singular}. "
+             f"Pregunta: ¿Se sigue que {article} {noun} {trait_plural}? Responde si o no.")
+        return q, "si"
+    if form == "converso":
+        q = (f"Premisa 1: {article.capitalize()} {noun} {plural}. "
+             f"Premisa 2: todo lo que {singular} {trait_singular}. "
+             f"Pregunta: ¿Se sigue que todo lo que {trait_singular} {singular}? Responde si o no.")
+        return q, "no"
+    q = (f"Premisa 1: {some} {noun} {plural}. Premisa 2: todo lo que {singular} {trait_singular}. "
+         f"Pregunta: ¿Se sigue que todos {article} {noun} {trait_plural}? Responde si o no.")
+    return q, "no"
+
 
 def negation(rng):
     p = rng.choice(["llueve", "hay luz", "el sensor esta activo", "el servidor responde"])
@@ -180,25 +210,32 @@ def expression_for(q):
 def render_train(q, a, cot=True, why=None, i=0, expr=None):
     """Entrena dos habitos: delegar la cuenta a una herramienta y cerrar con 'Respuesta final:'.
 
-    Alternamos 3 registros para que el modelo no colapse a recitar una plantilla fija.
+    `cot=False` produce solo la respuesta; `why` se usa como justificacion cuando
+    se pide razonamiento. Se alternan 3 registros para no colapsar a una plantilla fija.
     """
     style = i % 3
-    if style == 0 and expr:
+    if style == 0 and expr and cot:
         body = ('Necesito exactitud, lo delego.\n'
-                f'Accion: {{"tool": "calc", "args": {{"expr": "{expr}"}}}}\n'
+                f'Accion: {{\"tool\": \"calc\", \"args\": {{\"expr\": \"{expr}\"}}}}\n'
                 f"Observacion: {a}\nRespuesta final: {a}")
-    elif style == 1:
-        body = f"{COT_ALT[i % len(COT_ALT)]}\nRespuesta final: {a}"
+    elif style == 1 and cot:
+        reason = why or COT_ALT[i % len(COT_ALT)]
+        body = f"{reason}\nRespuesta final: {a}"
+    elif cot and expr and why:
+        body = (f"{why}\nAccion: {{\"tool\": \"calc\", \"args\": {{\"expr\": \"{expr}\"}}}}\n"
+                f"Observacion: {a}\nRespuesta final: {a}")
     else:
         body = f"Respuesta final: {a}"
     return f"<|user|>\n{q}<|end|>\n<|assistant|>\n{body}<|end|>\n"
 
+
 def render_tool_example(q, expr, val):
     return ("<|user|>\n" + q + "<|end|>\n<|assistant|>\n"
-            f"Pienso: necesito una operacion exacta, la delego a la calculadora.\n"
-            f'Accion: {{"tool": "calc", "args": {{"expr": "{expr}"}}}}\n'
+            "Pienso: necesito una operacion exacta, la delego a la calculadora.\n"
+            f'Accion: {{\"tool\": \"calc\", \"args\": {{\"expr\": \"{expr}\"}}}}\n'
             f"Observacion: {val}\n"
-            f"Respuesta: {val}<|end|>\n")
+            f"Respuesta final: {val}<|end|>\n")
+
 
 def sample_batch(n, seed):
     rng = random.Random(seed)

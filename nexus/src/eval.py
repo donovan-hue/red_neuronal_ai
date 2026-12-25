@@ -44,7 +44,11 @@ def main():
     if n_per_task < 1 or n_per_task > 1000:
         parser.error("--n debe estar entre 1 y 1000")
     tasks = [name.strip() for name in args.tasks.split(",") if name.strip()]
+    if not tasks:
+        parser.error("--tasks no puede quedar vacío")
     pool = items(n_per_task, args.seed, tasks)
+    if not pool:
+        parser.error("la suite quedó vacía: no hay ítems que evaluar")
     arms = [ALIASES.get(name.strip(), name.strip()) for name in args.arms.split(",") if name.strip()]
     invalid = sorted(set(arms) - VALID_ARMS)
     if invalid:
@@ -55,6 +59,13 @@ def main():
     import engine as E
     eng = E.make_engine(cfg)
     print("motor:", eng.info())
+    try:
+        router_supported = bool(eng.choice("prueba", ["a", "b"]))
+    except Exception:
+        router_supported = False
+    if not router_supported:
+        print("[aviso] el motor no expone puntuaciones comparables: "
+              "el brazo tools+router solo aplicará el guard determinista")
     results = {}
     for arm in arms:
         started = time.time()
@@ -83,7 +94,7 @@ def main():
                     output = eng.complete(prompt, messages=messages[:-1], max_new=160, temperature=0.2)
                     answer = extract_answer(output)
                 else:
-                    router = arm == "tools+router"
+                    router = arm == "tools+router" and router_supported
                     answer = agent.solve(question, tools=True, router=router, k=1)["answer"]
                 good = norm_ans(answer) == norm_ans(item["answer"])
             except Exception as exc:
@@ -95,6 +106,7 @@ def main():
             counts[1] += 1
         acc = correct / len(pool)
         results[arm] = {"acc": acc, "ok": correct, "n": len(pool),
+                        "router_used": arm.startswith("tools") and router_supported,
                         "secs": round(time.time() - started, 1),
                         "by_task": {task: f"{value[0]}/{value[1]}"
                                     for task, value in sorted(per_task.items())}}
@@ -103,7 +115,8 @@ def main():
     output_path = os.path.join(ROOT, cfg["eval"]["report"])
     os.makedirs(os.path.dirname(output_path), exist_ok=True)
     with open(output_path, "w", encoding="utf-8") as f:
-        json.dump({"engine": eng.info(), "suite": cfg["eval"]["suite"], "seed": args.seed,
+        json.dump({"engine": eng.info(), "router_supported": router_supported,
+                   "suite": cfg["eval"]["suite"], "seed": args.seed,
                    "n": len(pool), "tasks": tasks, "results": results}, f, indent=2, ensure_ascii=False)
     print("reporte ->", output_path)
 

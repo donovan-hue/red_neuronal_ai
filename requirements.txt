@@ -1,3 +1,5 @@
-Flask>=3.0,<4
-gunicorn>=22,<24
-numpy>=1.26,<3
+# Dependencias del demostrador clásico (API Flask + red NumPy).
+# Versiones fijadas = las verificadas en CI (Python 3.10-3.13).
+Flask==3.1.3
+gunicorn==23.0.0
+numpy==2.4.6

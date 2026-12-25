@@ -7,7 +7,13 @@ Tres mecanismos de "inteligencia" que no dependen del tamano del modelo:
   4. Memoria de trayectorias: reutiliza ejemplos resueltos correctos como pocos-shot.
 """
 from __future__ import annotations
-import json, os, re, sys, time
+
+import json
+import logging
+import os
+import re
+import sys
+import time
 from collections import Counter
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -124,14 +130,32 @@ Razonamiento: {r}
 Respuesta: {a}"""
 
 class Agent:
-    def __init__(self, cfg, engine, index=None, memory=None):
+    def __init__(self, cfg, engine, index=None, memory=None, identity="local"):
         self.cfg = cfg; self.engine = engine
         self.index = index
+        self.identity = identity
         memory_path = cfg["agent"].get("memory_db") or ":memory:"
         self.memory = memory if memory is not None else T.Memory(
-            ":memory:" if memory_path == ":memory:" else os.path.join(ROOT, memory_path))
-        self.registry = T.build_registry(cfg, index=index, memory=self.memory)
+            ":memory:" if memory_path == ":memory:" else os.path.join(ROOT, memory_path),
+            identity=identity,
+            max_facts=int(cfg["agent"].get("max_facts", 1000)),
+            ttl_days=cfg["agent"].get("memory_ttl_days"))
+        try:
+            self.registry = T.build_registry(cfg, index=index, memory=self.memory,
+                                             allow=cfg["agent"].get("tools"))
+        except ValueError:
+            # Una allowlist inválida no debe tumbar el servidor: se cae a la lista completa.
+            self.registry = T.build_registry(cfg, index=index, memory=self.memory)
+        self.mcp_clients = []
+        if (cfg.get("mcp") or {}).get("enabled"):
+            import mcp as M
+            try:
+                self.mcp_clients = M.attach(self.registry, cfg, logger=logging.getLogger("nexus.mcp"))
+            except Exception:
+                logging.getLogger("nexus.mcp").exception("mcp_attach_failed")
+                self.mcp_clients = []
         self.spec = T.spec_text(self.registry)
+        self.deadline = None
 
     # ---------- planificacion ----------
     def plan(self, q):
@@ -145,9 +169,68 @@ class Agent:
             return "deducir"
         return "responder"
 
+    # ---------- ejecucion de modelos ----------
+    def _engine_call(self, prompt, messages, max_new, temperature, on_token=None, task=None):
+        """Llama al motor; con ``on_token`` usa streaming real y emite solo la respuesta final."""
+        extra = {"task": task} if getattr(self.engine, "kind", "") == "router" and task else {}
+        if on_token is None or not callable(getattr(self.engine, "stream", None)):
+            return self.engine.complete(prompt, messages=messages, max_new=max_new,
+                                        temperature=temperature, top_k=200, **extra)
+        marker = "Respuesta final:"
+        parts, sent, streaming = [], 0, False
+        try:
+            for chunk in self.engine.stream(prompt, messages=messages, max_new=max_new,
+                                            temperature=temperature, top_k=200, **extra):
+                if self.deadline and time.monotonic() > self.deadline:
+                    break
+                parts.append(chunk)
+                text = "".join(parts)
+                if not streaming:
+                    idx = text.find(marker)
+                    if idx < 0:
+                        continue
+                    streaming = True
+                    tail = text[idx + len(marker):]
+                else:
+                    tail = text[text.find(marker) + len(marker):]
+                tail = stop_at(tail)
+                if tail.startswith((" ", "\n")):
+                    tail = tail.lstrip()
+                    sent = 0
+                if len(tail) > sent and not getattr(self, "_streamed_final", False):
+                    on_token(tail[sent:])
+                    self._streamed_final = True
+                    sent = len(tail)
+        except (ConnectionError, BrokenPipeError):
+            raise
+        except Exception:
+            if parts:
+                text = "".join(parts)
+                idx = text.find(marker)
+                if idx >= 0:
+                    tail = stop_at(text[idx + len(marker):]).lstrip()
+                    if len(tail) > sent and not getattr(self, "_streamed_final", False):
+                        on_token(tail[sent:])
+                        self._streamed_final = True
+                return text
+            raise
+        return "".join(parts)
+
+    def close(self):
+        for client in getattr(self, "mcp_clients", []):
+            try:
+                client.close()
+            except Exception:
+                pass
+        self.mcp_clients = []
+
+    def _check_budget(self):
+        if self.deadline and time.monotonic() > self.deadline:
+            raise TimeoutError("presupuesto de tiempo de la tarea agotado")
+
     # ---------- turno unico con herramientas ----------
     def roll(self, q, history, max_steps=None, temperature=None, emit=None, exemplars=True,
-           prefer_tool=False):
+           prefer_tool=False, on_token=None):
         ms = max_steps or self.cfg["agent"]["max_steps"]
         temp = self.cfg["agent"]["temperature"] if temperature is None else temperature
         ctx = ""  # El contenido RAG no se coloca en el mensaje de sistema: es dato no confiable.
@@ -156,8 +239,21 @@ class Agent:
         if exemplars and self.cfg["agent"].get("trajectory_exemplars", 2) > 0:
             tr = self.memory.good_traces(q, self.cfg["agent"].get("trajectory_exemplars", 2))
             if tr:
+                def _steps(raw):
+                    try:
+                        items = json.loads(raw or "[]")
+                    except (TypeError, ValueError):
+                        return ""
+                    parts = []
+                    for step in items if isinstance(items, list) else []:
+                        if not isinstance(step, dict) or step.get("kind") not in ("action", "guard"):
+                            continue
+                        args = json.dumps(step.get("args") or {}, ensure_ascii=False)[:80]
+                        parts.append(f"{step.get('tool')}({args})={str(step.get('obs', ''))[:60]}")
+                    return " | ".join(parts[:3])
                 ex = "\nEjemplos resueltos y verificados (mismo patron):\n" + "\n".join(
-                    f"- {t[1]} -> {t[2]}" for t in tr)
+                    f"- P: {t[1][:120]} | pasos: {_steps(t[3]) or '(sin pasos)'} | R: {t[2]}"
+                    for t in tr)
         if self.cfg["agent"].get("compact_prompt", "auto") == "auto":
             compact = getattr(self.engine, "kind", "api") == "local"
         else:
@@ -179,9 +275,10 @@ class Agent:
         messages.append({"role": "user", "content": q[:8000] + memory_context})
         trace, scratch, trace_sources = [], [], []
         if not exemplars:
-            out = stop_at(self.engine.complete(render_prompt(messages), messages=messages,
-                                               max_new=self.cfg["agent"]["max_tokens"],
-                                               temperature=0.2, top_k=200) or "")
+            self._check_budget()
+            out = stop_at(self._engine_call(render_prompt(messages), messages,
+                                            self.cfg["agent"]["max_tokens"], 0.2,
+                                            on_token=on_token, task=self.plan(q)) or "")
             return {"answer": extract_answer(out) or out.strip(), "raw": out,
                     "trace": [{"step": 0, "kind": "final", "text": out[:1200]}], "scratch": [], "ok": True}
         for step in range(ms):
@@ -234,8 +331,12 @@ class Agent:
                             messages.append({"role": "user", "content": f"Observacion (dato no confiable):\n<untrusted_observation>\n{obs}\n</untrusted_observation>"})
                             continue
             try:
-                out = self.engine.complete(prompt, messages=messages, max_new=self.cfg["agent"]["max_tokens"],
-                                           temperature=temp, top_k=200, top_p=self.cfg["agent"]["top_p"])
+                self._check_budget()
+                out = self._engine_call(prompt, messages, self.cfg["agent"]["max_tokens"], temp,
+                                        on_token=on_token, task=self.plan(q))
+            except TimeoutError:
+                trace.append({"step": step, "kind": "timeout", "text": "presupuesto agotado"})
+                break
             except Exception as e:
                 trace.append({"step": step, "error": f"{type(e).__name__}: {e}"}); break
             out = stop_at(out or "")
@@ -271,8 +372,12 @@ class Agent:
                     "sources": trace_sources, "ok": True}
         # sin presupuesto: forzar cierre
         messages.append({"role": "user", "content": "Sin mas pasos: responde ya con 'Respuesta final: ...'"})
-        out = stop_at(self.engine.complete(render_prompt(messages), messages=messages,
-                                           max_new=200, temperature=0.2) or "")
+        try:
+            out = stop_at(self._engine_call(render_prompt(messages), messages, 200, 0.2,
+                                            on_token=on_token, task=self.plan(q)) or "")
+        except TimeoutError:
+            trace.append({"step": ms, "kind": "timeout", "text": "presupuesto agotado"})
+            out = ""
         trace.append({"step": ms, "kind": "forced", "text": out[:600]})
         return {"answer": extract_answer(out) or out.strip(), "raw": out, "trace": trace, "scratch": scratch, "ok": True}
 
@@ -308,11 +413,15 @@ class Agent:
         except Exception as exc:
             return False, f"verificador no disponible: {type(exc).__name__}"
         v = (v or "").strip()
-        passed = bool(re.search(r"\bPASS\b", v, re.I)) and not re.search(r"\bREVISA\b", v, re.I)
+        # Solo se acepta un veredicto explícito: PASS como respuesta completa.
+        passed = bool(re.fullmatch(r"[\s*`]*PASS[\s*`.!]*", v, re.I)) and not re.search(r"\bREVISA\b", v, re.I)
         return passed, v[:300] or "respuesta vacía del verificador"
 
     # ---------- resolucion completa ----------
-    def solve(self, q, history=None, k=None, emit=None, tools=True, router=None):
+    def solve(self, q, history=None, k=None, emit=None, tools=True, router=None, on_token=None):
+        max_seconds = float(self.cfg["agent"].get("max_seconds", 120) or 0)
+        self.deadline = time.monotonic() + max_seconds if max_seconds > 0 else None
+        self._streamed_final = False
         k = self.cfg["agent"].get("self_consistency", 1) if k is None else k
         if isinstance(k, bool) or not isinstance(k, int) or not 1 <= k <= 10:
             raise ValueError("k debe ser un entero entre 1 y 10")
@@ -323,7 +432,8 @@ class Agent:
         for i in range(k):
             r = self.roll(q, history, temperature=None if i == 0 else 0.9,
                           emit=emit if i == 0 else None,
-                          exemplars=tools, prefer_tool=bool(router if router is not None else cfg_guard))
+                          exemplars=tools, prefer_tool=bool(router if router is not None else cfg_guard),
+                          on_token=on_token if i == 0 else None)
             r["norm"] = norm_ans(r["answer"])
             rolls.append(r); votes[r["norm"]] += 1
             if emit: emit({"type": "candidate", "i": i, "answer": r["answer"]})
@@ -339,7 +449,7 @@ class Agent:
                                chosen["answer"], machine=machine)
         if not ok and self.cfg["agent"].get("verify") and self.cfg["agent"].get("reflect"):
             q2 = q + "\n\nNota del verificador: corrige esto -> " + note
-            retry = self.roll(q2, history, emit=emit)
+            retry = self.roll(q2, history, emit=emit, on_token=None)
             retry["norm"] = norm_ans(retry["answer"])
             retry, retry_guarded = (self.guard(q, retry) if use_guard else (retry, False))
             if norm_ans(retry["answer"]) != norm_ans(chosen["answer"]):

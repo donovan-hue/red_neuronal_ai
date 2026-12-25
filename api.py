@@ -1,8 +1,15 @@
 """API Flask para la misma red XOR que usan los clientes de consola."""
 import hmac
 import os
+import sys
+import time
+from collections import deque
 from pathlib import Path
-from threading import RLock
+from threading import Lock, RLock
+
+# El módulo `model` del demostrador clásico vive en la raíz; se fuerza su ruta
+# para que `nexus/src/model.py` (PyTorch) no lo eclipse al compartir sys.path.
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import numpy as np
 from flask import Flask, jsonify, request
@@ -14,7 +21,60 @@ app.config["MAX_CONTENT_LENGTH"] = 1_000_000
 MODEL_PATH = Path(__file__).resolve().with_name("modelo.npz")
 _state_lock = RLock()
 _training_lock = RLock()
+MODEL_INFO = {"source": "checkpoint" if MODEL_PATH.is_file() else "untrained",
+              "loaded_at": time.time(), "trained": MODEL_PATH.is_file()}
 model = RedNeuronal.cargar(str(MODEL_PATH)) if MODEL_PATH.is_file() else RedNeuronal(2, 3, 1)
+
+# Límite de tasa por IP y proceso. Configurable: API_RATE_LIMIT (por minuto).
+_RATE_LOCK = Lock()
+_RATE_WINDOW = 60.0
+_RATE_MAX_ADDRESSES = 10_000
+_RATE: dict[str, deque] = {}
+
+
+def _rate_limit():
+    try:
+        return max(1, int(os.environ.get("API_RATE_LIMIT", "60")))
+    except ValueError:
+        return 60
+
+
+def _rate_allowed(address):
+    limit = _rate_limit()
+    now = time.monotonic()
+    with _RATE_LOCK:
+        for key in [k for k, calls in _RATE.items() if not calls or now - calls[-1] >= _RATE_WINDOW]:
+            del _RATE[key]
+        calls = _RATE.setdefault(address, deque())
+        while calls and now - calls[0] >= _RATE_WINDOW:
+            calls.popleft()
+        if len(calls) >= limit:
+            return False
+        if address not in _RATE and len(_RATE) >= _RATE_MAX_ADDRESSES:
+            return False
+        calls.append(now)
+        return True
+
+
+@app.before_request
+def _throttle():
+    if request.method != "POST":
+        return None
+    if not _rate_allowed(request.remote_addr or "desconocido"):
+        response = jsonify({"error": "límite de solicitudes excedido; intenta más tarde"})
+        response.status_code = 429
+        response.headers["Retry-After"] = "60"
+        return response
+    return None
+
+
+@app.after_request
+def _headers(response):
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    response.headers["X-Frame-Options"] = "DENY"
+    response.headers["Referrer-Policy"] = "no-referrer"
+    response.headers["Cache-Control"] = "no-store"
+    return response
 
 
 def _json_object():
@@ -124,6 +184,7 @@ def entrenar():
         with _state_lock:
             candidate.guardar(str(MODEL_PATH))
             model = candidate
+            MODEL_INFO.update(source="trained-in-process", trained=True, trained_at=time.time())
         return jsonify({'mensaje': 'Entrenamiento exitoso', 'modelo': str(MODEL_PATH.name),
                         'predicciones': predictions, 'metricas': metrics})
     except ValueError as exc:
@@ -137,4 +198,11 @@ def entrenar():
 
 @app.get('/health')
 def health():
-    return jsonify({'status': 'ok', 'service': 'xor-neural-network'})
+    """Expone si el modelo servido es el checkpoint entregado o uno sin entrenar."""
+    ready = bool(MODEL_INFO["trained"])
+    return jsonify({'status': 'ok' if ready else 'degraded',
+                    'service': 'xor-neural-network',
+                    'model_ready': ready,
+                    'model_source': MODEL_INFO["source"],
+                    'checkpoint_present': MODEL_PATH.is_file(),
+                    'model_file': MODEL_PATH.name}), 200

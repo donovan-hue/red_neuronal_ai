@@ -4,12 +4,17 @@ set -euo pipefail
 cd "$(dirname "$0")"
 if [[ "${1:-help}" == "help" || "${1:-}" == "-h" || "${1:-}" == "--help" ]]; then
   echo "uso: ./run.sh {setup|data|train [pasos]|serve|eval [flags]|ask 'pregunta'|all [pasos]}"
+  echo "     ./run.sh {test|lint|bench|loadtest|backup|restore|help}"
   echo "  setup descarga corpus y prepara tokenizer/dataset"
   echo "  all prepara el corpus, entrena en segundo plano y levanta la UI en :8080"
+  echo "  test ejecuta la suite unittest; lint pasa ruff y node --check"
+  echo "  bench mide tokens/s; loadtest mide latencia p50/p95 contra el servidor"
+  echo "  backup/restore copian y restauran memoria, documentos y configuración"
   exit 0
 fi
-case "${1:-}" in setup|data|train|serve|eval|ask|all) ;; *)
+case "${1:-}" in setup|data|train|serve|eval|ask|all|test|lint|bench|loadtest|backup|restore) ;; *)
   echo "uso: ./run.sh {setup|data|train [pasos]|serve|eval [flags]|ask 'pregunta'|all [pasos]}"
+  echo "     ./run.sh {test|lint|bench|loadtest|backup|restore|help}"
   exit 2;; esac
 mkdir -p runs models data/tokens
 VENV="$PWD/.venv"
@@ -28,7 +33,13 @@ need_torch() {
 need_python_deps() {
   "$PYTHON" -c "import numpy, tokenizers, httpx" 2>/dev/null || {
     echo "[deps] instalando numpy, tokenizers y httpx en .venv…"
-    "$PYTHON" -m pip install -q 'numpy>=1.26' 'tokenizers>=0.15,<1' 'httpx>=0.27,<1'
+    "$PYTHON" -m pip install -q 'numpy==2.4.6' 'tokenizers==0.21.1' 'httpx==0.29.0'
+  }
+}
+need_base_deps() {
+  "$PYTHON" -c "import numpy, httpx, flask" 2>/dev/null || {
+    echo "[deps] instalando numpy, httpx y flask en .venv…"
+    "$PYTHON" -m pip install -q 'numpy==2.4.6' 'httpx==0.29.0' 'Flask==3.1.3'
   }
 }
 need_all() { need_torch; need_python_deps; }
@@ -44,7 +55,7 @@ prepare_dataset() {
 have_dataset() {
   [[ -f data/tokens/train.bin && -f data/tokens/val.bin && -f data/tokens/vocab.json && -f models/tokenizer.json ]]
 }
-have_checkpoint() { [[ -f "$(python3 -c 'import json; print(json.load(open("config.json"))["train"]["ckpt"])')" ]]; }
+have_checkpoint() { [[ -f "$("$PYTHON" -c 'import json; print(json.load(open("config.json"))["train"]["ckpt"])')" ]]; }
 is_release_dataset() {
   "$PYTHON" -c 'import json; m=json.load(open("data/tokens/manifest.json")); raise SystemExit(0 if str(m.get("source", "")).startswith("release ") else 1)' 2>/dev/null
 }
@@ -89,6 +100,44 @@ case "${1:-help}" in
     need_all
     shift
     "$PYTHON" src/ask.py "$@"
+    ;;
+  test)
+    need_base_deps
+    shift
+    ( cd .. && "$PYTHON" -m unittest discover -s tests "$@" )
+    ;;
+  lint)
+    need_base_deps
+    "$PYTHON" -m pip show ruff >/dev/null 2>&1 || "$PYTHON" -m pip install -q 'ruff==0.17.8'
+    ( cd .. && "$PYTHON" -m ruff check . )
+    if "$PYTHON" -c "import mypy" 2>/dev/null; then
+      ( cd .. && "$PYTHON" -m mypy )
+    else
+      echo "[lint] mypy no instalado: se omite (pip install -r requirements-dev.txt)"
+    fi
+    if command -v node >/dev/null 2>&1; then
+      for js in web/*.js; do node --check "$js"; done
+    else
+      echo "[lint] node no disponible: se omite la comprobación de JavaScript"
+    fi
+    ;;
+  bench)
+    need_python_deps
+    shift
+    "$PYTHON" scripts/bench.py "$@"
+    ;;
+  loadtest)
+    need_python_deps
+    shift
+    "$PYTHON" scripts/loadtest.py "$@"
+    ;;
+  backup)
+    shift
+    "$PYTHON" scripts/backup.py "$@"
+    ;;
+  restore)
+    shift
+    "$PYTHON" scripts/restore.py "$@"
     ;;
   all)
     need_all

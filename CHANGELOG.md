@@ -1,0 +1,51 @@
+# Historial de cambios
+
+Formato basado en [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y
+versionado semántico.
+
+## [Unreleased] — 1.1.0
+
+### Añadido
+
+- Servidor NEXUS: `/api/health`, `/api/ready`, `/api/metrics`, `/api/openapi.yaml`,
+  `/api/docs` (listado, subida y borrado), `/api/rag/reindex`, `/api/memory` y
+  `/api/memory/forget`, `/api/conversations` con exportación Markdown, `/api/users`
+  y cancelación de tareas con seguimiento persistente.
+- Cliente MCP por stdio (`nexus/src/mcp.py`): lista blanca `allow_tools`, tiempos
+  máximos, tamaño máximo de mensaje, entorno mínimo y salida marcada como no confiable.
+- RAG híbrido BM25 + hash con RRF, huella de fuentes y reconstrucción automática al
+  cambiar documentos o subidas.
+- UI web con SSE, detención con `AbortController`, historial en `localStorage`,
+  exportación a Markdown y demo del avatar conectada al agente real.
+- Scripts de operación `backup.py`, `restore.py`, `bench.py` y `loadtest.py`.
+- Especificación OpenAPI 3.1, `Dockerfile`, `docker-compose.yml`, unidad systemd,
+  arranque para Termux:Boot y guías `docs/TERMUX.md`, `docs/DEPLOY.md`, `docs/ROADMAP.md`.
+- CI con lint, matriz 3.10-3.13, cobertura, contratos locales, `pip-audit`, imagen
+  Docker, CodeQL y ejecución nocturna del modelo.
+- Dependencias fijadas (`requirements.txt`, `nexus/requirements.txt`,
+  `requirements-dev.txt`, `requirements.lock`) y hash del modelo clásico.
+
+### Cambiado
+
+- El chat no comparte memoria ni trayectorias entre clientes: cada petición usa
+  memoria en `:memory:` y la memoria persistente se consulta por identidad.
+- La verificación crítica exige un `PASS` explícito del verificador; un error del
+  verificador no cuenta como éxito.
+- La autoconsistencia valida `1 <= k <= 10` tanto en la API como en el agente.
+- `/api/config` es de solo lectura y exige administrador cuando hay token de admin.
+- Las tareas de entrenamiento y evaluación se registran, se pueden cancelar y su
+  estado sobrevive al reinicio.
+- La UI dejó de usar estilos y scripts inline; CSP estricta sin `unsafe-inline`.
+
+### Corregido
+
+- Fugas de errores internos en respuestas HTTP y en eventos SSE.
+- Acceso concurrente a la memoria: una sola conexión con lock reentrante y
+  escrituras por identidad.
+- Cierre de conexiones SSE y de procesos hijos al apagar el servidor.
+- Rutas de subida fuera del árbol del repositorio.
+- Importación de `model` cuando `nexus/src` está en `sys.path`.
+
+## [0.1] — versión publicada anterior
+
+- Modelo clásico NumPy, API Flask, demostrador de un solo archivo y NEXUS inicial.

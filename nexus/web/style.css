@@ -1,0 +1,75 @@
+:root{--bg:#0a0c11;--pnl:#11151d;--pnl2:#0d1117;--ln:#1e2634;--tx:#dfe6f1;--dim:#7b879c;--ac:#5eead4;--ac2:#818cf8;--ok:#34d399;--bad:#fb7185;--warn:#fbbf24}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--tx);font:14px/1.55 ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,Inter,sans-serif}
+header{position:sticky;top:0;z-index:9;background:rgba(10,12,17,.86);backdrop-filter:blur(10px);border-bottom:1px solid var(--ln);padding:11px 18px;display:flex;gap:14px;align-items:center}
+h1{font-size:15px;margin:0;letter-spacing:.14em;font-weight:650}
+h1 span{color:var(--ac)}
+.pill{font-size:11px;border:1px solid var(--ln);border-radius:999px;padding:3px 9px;color:var(--dim);white-space:nowrap}
+.pill b{color:var(--tx);font-weight:600}
+main{display:grid;grid-template-columns:minmax(0,1fr) 375px;gap:14px;padding:14px 18px 20px;max-width:1500px;margin:0 auto}
+.card{background:var(--pnl);border:1px solid var(--ln);border-radius:13px}
+#log{height:calc(100vh - 190px);overflow:auto;padding:16px;display:flex;flex-direction:column;gap:13px}
+.msg{max-width:92%;white-space:pre-wrap;word-break:break-word}
+.me{align-self:flex-end;background:linear-gradient(180deg,#182031,#131a28);border:1px solid #24304a;border-radius:13px 13px 3px 13px;padding:9px 13px}
+.ai{align-self:flex-start}
+.msg.ai{display:flex;align-items:flex-start;gap:10px;max-width:92%}
+.avatar{width:38px;height:38px;flex:0 0 38px;object-fit:cover;object-position:center 8%;border-radius:50%;border:1px solid rgba(94,234,212,.5);background:#05070a;box-shadow:0 0 16px rgba(94,234,212,.12)}
+.brand-avatar{width:32px;height:32px;flex:0 0 32px;object-fit:cover;object-position:center 8%;border-radius:50%;border:1px solid rgba(94,234,212,.55);background:#05070a}
+.ai-content{min-width:0;max-width:calc(100% - 48px)}
+.trace{margin:0 0 8px;border-left:2px solid var(--ac2);padding:2px 0 2px 11px;color:var(--dim);font-size:12.2px}
+.trace .t{color:var(--ac2);font-weight:600}
+.trace pre{margin:4px 0 0;white-space:pre-wrap;background:var(--pnl2);border:1px solid var(--ln);border-radius:7px;padding:6px 8px;color:#b8c4d6;font-size:11.5px;max-height:150px;overflow:auto}
+.vb{display:inline-flex;gap:5px;align-items:center;font-size:11px;border-radius:6px;padding:2px 7px;margin-top:7px}
+.vok{background:rgba(52,211,153,.1);border:1px solid rgba(52,211,153,.32);color:var(--ok)}
+.vbad{background:rgba(251,113,133,.09);border:1px solid rgba(251,113,133,.3);color:var(--bad)}
+footer{display:flex;gap:9px;padding:11px;border-top:1px solid var(--ln);align-items:flex-end}
+textarea{flex:1;background:var(--pnl2);color:var(--tx);border:1px solid var(--ln);border-radius:10px;padding:10px 12px;font:inherit;resize:none;height:46px;outline:none}
+textarea:focus{border-color:#31415f}
+button{background:var(--ac);color:#06231f;border:0;border-radius:10px;padding:0 17px;height:40px;font-weight:680;cursor:pointer;font-size:13.5px}
+button.g{background:transparent;border:1px solid var(--ln);color:var(--tx)}
+button:disabled{opacity:.45;cursor:not-allowed}
+aside{display:flex;flex-direction:column;gap:14px}
+section{padding:13px 15px}
+h2{font-size:10.5px;margin:0 0 10px;color:var(--dim);letter-spacing:.16em;text-transform:uppercase;font-weight:600}
+.kv{display:flex;justify-content:space-between;gap:10px;padding:3.5px 0;font-size:12.5px;border-bottom:1px dashed rgba(255,255,255,.045)}
+.kv:last-child{border:0}.kv span:first-child{color:var(--dim)}
+canvas{width:100%;height:74px;display:block}
+table{width:100%;border-collapse:collapse;font-size:12.4px}
+td,th{padding:4px 2px;border-bottom:1px solid var(--ln);text-align:right}
+th:first-child,td:first-child{text-align:left;color:var(--dim);font-weight:500}
+.bar{height:5px;background:#1a2230;border-radius:3px;overflow:hidden}
+.bar i{display:block;height:100%;background:linear-gradient(90deg,var(--ac2),var(--ac))}
+.ex{display:flex;flex-wrap:wrap;gap:6px;margin:0 0 9px}
+.ex b{font:inherit;background:var(--pnl2);border:1px solid var(--ln);border-radius:7px;padding:4px 9px;color:#a9b6c9;cursor:pointer;font-weight:450}
+.ex b:hover{border-color:var(--ac);color:var(--ac)}
+.cur{display:inline-block;width:7px;height:14px;background:var(--ac);vertical-align:-2px;animation:bl 1s steps(1) infinite}
+@keyframes bl{50%{opacity:0}}
+.note{color:var(--dim);font-size:11.5px;line-height:1.5}
+.warn{background:rgba(251,191,36,.08);border:1px solid rgba(251,191,36,.3);color:var(--warn);border-radius:8px;padding:7px 9px;font-size:11.5px}
+@media(max-width:1080px){main{grid-template-columns:1fr}aside{order:-1}}
+
+/* --- añadidos: accesibilidad, botones y estados --- */
+.sr-only{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}
+button:focus-visible,textarea:focus-visible,a:focus-visible,summary:focus-visible{outline:2px solid var(--ac);outline-offset:2px}
+button.small{height:30px;padding:0 10px;font-size:11.5px;font-weight:600}
+button.g.on{border-color:var(--ac);color:var(--ac)}
+.actions{display:flex;gap:6px;flex-wrap:wrap;align-items:center}
+#log:focus{outline:none}
+.msg .cite{font-size:11.5px;color:var(--dim);margin-top:6px;border-top:1px dashed var(--ln);padding-top:6px}
+.msg .cite a{color:var(--ac2);text-decoration:none}
+.msg .cite a:hover{text-decoration:underline}
+.statusline{display:flex;gap:8px;align-items:center;font-size:11.5px;color:var(--dim);padding:0 11px 8px}
+@media (prefers-reduced-motion: reduce){*{animation:none!important;transition:none!important;scroll-behavior:auto!important}}
+
+/* --- utilidades y elementos nuevos de la interfaz --- */
+.spacer{flex:1}
+a.ghost{display:inline-flex;align-items:center;height:30px;padding:0 10px;border:1px solid var(--ln);border-radius:9px;color:var(--tx);text-decoration:none;font-size:11.5px;font-weight:600}
+a.ghost:hover{border-color:var(--ac);color:var(--ac)}
+.pad{padding:0 11px 10px}
+.chat-card{display:flex;flex-direction:column;min-width:0}
+#log{height:calc(100vh - 230px)}
+#log .welcome{color:var(--dim);font-size:13px}
+#log .welcome a{color:var(--ac2)}
+#log .welcome a:hover{text-decoration:underline}
+#log .retry{margin-top:8px}
+pre.config{white-space:pre-wrap;font-size:11px;max-height:260px;overflow:auto;margin:0;background:var(--pnl2);border:1px solid var(--ln);border-radius:8px;padding:8px}

@@ -36,7 +36,7 @@ TESTS = {
     "test_server_path": "ServerPathTests.test_static_path_cannot_escape_web_root",
     "test_server_error": "ServerPathTests.test_provider_error_details_are_not_exposed",
     "test_single_nl": "SingleFileTests.test_natural_language_numeric_answer",
-    "test_single_html": "SingleFileTests.test_generated_html_uses_text_content_not_untrusted_inner_html",
+    "test_single_html": "SingleFileTests.test_generated_html_renders_messages_as_text_and_stays_local",
 }
 CHECK_IDS = list(TESTS) + [
     "compile_python", "shell_syntax", "check_shell", "js_syntax", "check_diff",
@@ -136,23 +136,29 @@ def run_one(key):
         node = shutil.which("node")
         if not node:
             return None, "Node.js no está instalado; no se pudo validar JavaScript."
-        cases = [(ROOT / "nexus_single.py", r"<script>(.*?)</script>"),
-                 (ROOT / "nexus" / "web" / "index.html", r"<script>(.*?)</script>")]
-        for source, pattern in cases:
-            text = source.read_text(encoding="utf-8")
-            match = re.search(pattern, text, re.S)
-            if not match:
-                return False, f"No se encontró script inline en {source.relative_to(ROOT)}."
-            with tempfile.NamedTemporaryFile("w", suffix=".js", encoding="utf-8", delete=False) as tmp:
-                tmp.write(match.group(1))
-                name = tmp.name
-            try:
-                ok, output = run_cmd([node, "--check", name], timeout=10)
-                if not ok:
-                    return False, f"{source.relative_to(ROOT)}: {output}"
-            finally:
-                Path(name).unlink(missing_ok=True)
-        return True, "node --check pasó en los scripts de ambas interfaces."
+        checked = []
+        # La UI web sirve sus scripts como archivos externos (CSP sin unsafe-inline).
+        for source in sorted((ROOT / "nexus" / "web").glob("*.js")):
+            ok, output = run_cmd([node, "--check", str(source)], timeout=10)
+            if not ok:
+                return False, f"{source.relative_to(ROOT)}: {output}"
+            checked.append(source.name)
+        # El demostrador de un solo archivo mantiene su script embebido.
+        single = (ROOT / "nexus_single.py").read_text(encoding="utf-8")
+        match = re.search(r"<script>(.*?)</script>", single, re.S)
+        if not match:
+            return False, "No se encontró script inline en nexus_single.py."
+        with tempfile.NamedTemporaryFile("w", suffix=".js", encoding="utf-8", delete=False) as tmp:
+            tmp.write(match.group(1))
+            name = tmp.name
+        try:
+            ok, output = run_cmd([node, "--check", name], timeout=10)
+            if not ok:
+                return False, f"nexus_single.py: {output}"
+        finally:
+            Path(name).unlink(missing_ok=True)
+        checked.append("nexus_single.py")
+        return True, f"node --check pasó en: {', '.join(checked)}."
 
     if key == "check_diff":
         return run_cmd(["git", "diff", "--check"], timeout=10)
@@ -164,16 +170,14 @@ def run_one(key):
         agent = (ROOT / "nexus/src/agent.py").read_text(encoding="utf-8")
         single = (ROOT / "nexus_single.py").read_text(encoding="utf-8")
         eval_src = (ROOT / "nexus/src/eval.py").read_text(encoding="utf-8")
-        config = json.loads((ROOT / "nexus/config.json").read_text(encoding="utf-8"))
         tools_src = (ROOT / "nexus/src/tools.py").read_text(encoding="utf-8")
         server = (ROOT / "nexus/src/server.py").read_text(encoding="utf-8")
-        engine = (ROOT / "nexus/src/engine.py").read_text(encoding="utf-8")
         corpus = (ROOT / "nexus/src/corpus.py").read_text(encoding="utf-8")
         contracts = (ROOT / "nexus/src/engine.py").read_text(encoding="utf-8")
         release_script = (ROOT / "nexus/get_model.sh").read_text(encoding="utf-8")
         checks = {
             "verificación limitada a guard/calc": 't.get("kind") == "guard" and t.get("tool") == "calc"' in agent,
-            "crítico requiere PASS explícito": r"\bPASS\b" in agent,
+            "crítico requiere PASS explícito": "fullmatch" in agent and "PASS" in agent and "REVISA" in agent,
             "resultado guarded visible": '"guarded": chosen.get("guarded", False)' in agent,
             "pregunta/contexto separados por roles": '{"role": "user", "content": user_content}' in single,
             "contexto RAG codificado como JSON": 'json.dumps([{"src": h.get("src", "?"), "text": h["text"][:400]} for h in hits]' in single,
@@ -337,8 +341,23 @@ class Handler(BaseHTTPRequestHandler):
         return
 
 
+def run_headless():
+    """Ejecuta el checklist completo sin navegador (para CI) y devuelve código de salida."""
+    run_suite()
+    counts = {"passed": 0, "failed": 0, "blocked": 0}
+    for key in CHECK_IDS:
+        status = STATE["checks"][key]["status"]
+        counts[status if status in counts else "failed"] += 1
+    print(json.dumps({"checks": counts, "items_done": STATE["done"], "total": STATE["total"]},
+                     ensure_ascii=False))
+    return 1 if counts["failed"] else 0
+
+
 def main():
-    host = os.environ.get("CHECKLIST_HOST", "0.0.0.0")
+    if "--run" in sys.argv:
+        return run_headless()
+    # Panel de verificación local: por defecto solo loopback.
+    host = os.environ.get("CHECKLIST_HOST", "127.0.0.1")
     port = int(os.environ.get("CHECKLIST_PORT", "8765"))
     server = ThreadingHTTPServer((host, port), Handler)
     print(f"Checklist local listo en http://localhost:{port} (sin llamadas externas)", flush=True)
@@ -348,7 +367,8 @@ def main():
         pass
     finally:
         server.server_close()
+    return 0
 
 
 if __name__ == "__main__":
-    main()
+    raise SystemExit(main())

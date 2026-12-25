@@ -5,8 +5,11 @@ Tokens de control: 0=<|system|> 1=<|user|> 2=<|assistant|> 3=<|end|> 4=<|pad|>
 El id 5 se reserva para el fin de secuencia de muestreo (EOS).
 """
 from __future__ import annotations
-import json, os, re
-from collections import Counter, defaultdict
+
+import json
+import os
+import re
+from collections import Counter
 
 CONTROL = ["<|system|>", "<|user|>", "<|assistant|>", "<|end|>", "<|pad|>", "<|eos|>"]
 N_CONTROL = len(CONTROL)
@@ -40,7 +43,8 @@ class BPETokenizer:
             ch = bytes([b]).decode("utf-8", errors="ignore")
             self.itos.append(ch if ch else f"<0x{b:02X}>")
         self.byte_base = len(self.itos)       # primer id de merge BPE
-        self.stoi = {c: i for i, c in enumerate(self.itos) if c not in self.stoi}
+        # Fusiona el mapa: conserva el charset y añade los bytes que falten.
+        self.stoi.update({c: i for i, c in enumerate(self.itos) if c not in self.stoi})
 
     # ---------- entrenamiento ----------
     def train(self, text: str, verbose=True):
@@ -114,7 +118,7 @@ class BPETokenizer:
             syms = out
         res = [self.stoi.get(s, None) for s in syms]
         final = []
-        for s, tid in zip(syms, res):
+        for s, tid in zip(syms, res, strict=False):
             if tid is None:
                 for bt in s.encode("utf-8", errors="ignore"):
                     ch = bytes([bt]).decode("utf-8", errors="ignore")
@@ -131,11 +135,21 @@ class BPETokenizer:
         return ids
 
     def decode(self, ids):
-        out = []
+        """Reconstruye el texto: omite tokens de control y resuelve bytes UTF-8."""
+        import re as _re
+        data = bytearray()
         for i in ids:
-            if 0 <= i < len(self.itos):
-                out.append(self.itos[i])
-        return "".join(out)
+            if not isinstance(i, int) or not 0 <= i < len(self.itos):
+                continue
+            if i < N_CONTROL:
+                continue                      # <|system|>, <|end|>, ... no son texto
+            token = self.itos[i]
+            raw = _re.fullmatch(r"<0x([0-9A-Fa-f]{2})>", token)
+            if raw:
+                data.append(int(raw.group(1), 16))
+            else:
+                data.extend(token.encode("utf-8"))
+        return data.decode("utf-8", errors="replace")
 
     @property
     def vocab(self):
@@ -160,5 +174,15 @@ class BPETokenizer:
 
 
 def build_chat(tokens_ids, role_ids):
-    """(no usado en entrenamiento; helper de formato)."""
-    return tokens_ids
+    """Formatea mensajes: una lista de tokens por mensaje y su id de rol.
+
+    ``build_chat([[10, 11], [12]], [1, 2])`` -> ``[1, 10, 11, 3, 2, 12, 3]``
+    (rol, contenido, <|end|> por mensaje). Antes devolvía la entrada sin cambios.
+    """
+    if len(tokens_ids) != len(role_ids):
+        raise ValueError("tokens_ids y role_ids deben tener la misma longitud")
+    end = CONTROL.index("<|end|>")
+    out = []
+    for tokens, role in zip(tokens_ids, role_ids, strict=False):
+        out.extend([int(role), *[int(t) for t in tokens], end])
+    return out

@@ -1,0 +1,89 @@
+import re
+import shutil
+import subprocess
+import sys
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+WEB = ROOT / "nexus" / "web"
+sys.path.insert(0, str(ROOT / "nexus" / "src"))
+import server
+
+
+class WebContractTests(unittest.TestCase):
+    def test_pages_have_no_inline_script_or_style(self):
+        for name in ("index.html", "avatar-demo.html"):
+            with self.subTest(page=name):
+                html = (WEB / name).read_text(encoding="utf-8")
+                self.assertNotIn("<script>", html)
+                self.assertNotIn("<style>", html)
+                self.assertNotIn(" style=", html)
+                self.assertIn('rel="stylesheet"', html)
+                self.assertIn("<script src=", html)
+
+    def test_index_references_assets_and_accessibility(self):
+        html = (WEB / "index.html").read_text(encoding="utf-8")
+        self.assertIn('src="/app.js"', html)
+        self.assertIn('href="/style.css"', html)
+        self.assertIn('href="/favicon.svg"', html)
+        self.assertIn('aria-live="polite"', html)
+        self.assertIn('role="log"', html)
+        self.assertIn('class="sr-only"', html)
+        self.assertIn('id="stop"', html)
+        self.assertIn('id="b-export"', html)
+
+    def test_client_uses_abort_and_local_storage(self):
+        app = (WEB / "app.js").read_text(encoding="utf-8")
+        self.assertIn("AbortController", app)
+        self.assertIn("localStorage", app)
+        self.assertIn("'/api/chat'", app)
+        self.assertIn("X-Nexus-Api-Token", app)
+        self.assertNotIn("innerHTML", app)
+        self.assertIn("sessionStorage.removeItem", app)
+
+    def test_csp_is_strict(self):
+        headers = server._security_headers(server.Handler)
+        csp = headers["Content-Security-Policy"]
+        self.assertIn("script-src 'self'", csp)
+        self.assertNotIn("unsafe-inline", csp)
+        self.assertNotIn("unsafe-eval", csp)
+        self.assertEqual(headers["X-Frame-Options"], "DENY")
+
+    def test_javascript_parses_when_node_available(self):
+        node = shutil.which("node")
+        if not node:
+            self.skipTest("node no disponible")
+        for name in ("app.js", "avatar-demo.js"):
+            with self.subTest(script=name):
+                result = subprocess.run([node, "--check", str(WEB / name)],
+                                        capture_output=True, text=True, timeout=60)
+                self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_favicon_and_styles_exist(self):
+        self.assertTrue((WEB / "favicon.svg").is_file())
+        css = (WEB / "style.css").read_text(encoding="utf-8")
+        self.assertIn("prefers-reduced-motion", css)
+        self.assertIn(":focus-visible", css)
+
+
+
+    def test_openapi_covers_every_route(self):
+        spec = (ROOT / "nexus" / "docs" / "openapi.yaml").read_text(encoding="utf-8")
+        source = (ROOT / "nexus" / "src" / "server.py").read_text(encoding="utf-8")
+        paths = set(re.findall(r'path == "(/api/[^"]*)"', source))
+        paths |= set(re.findall(r'path in \(([^)]*)\)', source) and [])
+        for group in re.findall(r'path in \(([^)]*)\)', source):
+            paths |= set(re.findall(r'"(/api/[^"]*)"', group))
+        dynamic = {"/api/download/": "/api/download/{name}", "/api/run/": "/api/run/{name}",
+                   "/api/conversations/": "/api/conversations/{id}"}
+        normalized = {dynamic.get(p, p) for p in paths}
+        normalized.add("/api/conversations/{id}")
+        missing = sorted(p for p in normalized if f"  {p}:" not in spec)
+        self.assertEqual(missing, [])
+        self.assertIn("openapi: 3.1.0", spec)
+        self.assertIn("bearerAuth", spec)
+
+
+if __name__ == "__main__":
+    unittest.main()

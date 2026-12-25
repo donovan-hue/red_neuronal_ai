@@ -1,6 +1,6 @@
 # NEXUS
 
-Prototipo de agente con un transformer local opcional, proveedores API, herramientas aritméticas, RAG BM25, memoria SQLite y benchmark reproducible. No es un modelo frontier ni un servicio listo para exposición pública.
+Prototipo de agente con transformer local opcional, proveedores API, herramientas aritméticas, RAG híbrido (BM25 + hash con RRF), memoria SQLite por identidad, cliente MCP y benchmark reproducible. No es un modelo frontier ni un servicio listo para exposición pública: léase [docs/ROADMAP.md](docs/ROADMAP.md) antes de desplegarlo.
 
 ## Inicio
 
@@ -20,7 +20,7 @@ Para iniciar el servidor sin entrenar, descarga el checkpoint publicado:
 ./run.sh serve
 ```
 
-El descargador verifica SHA-256 completo y crea el vocabulario y una partición de validación no solapada a partir del artefacto de entrenamiento publicado.
+El descargador verifica SHA-256 completo y crea el vocabulario y una partición de validación. El release solo publica `train.bin`, así que la validación es la **cola de ese mismo archivo**: el manifiesto la marca con `val_independent: false` y no debe presentarse como conjunto independiente.
 
 ## Benchmark
 
@@ -65,9 +65,11 @@ mientras no exista autenticación individual. Las herramientas y programas de
 línea de comandos conservan su configuración de memoria independiente.
 
 El endpoint administrativo `GET /api/tasks` acepta `X-Nexus-Admin-Token` y
-muestra el estado de la última tarea de entrenamiento y evaluación en el proceso
-actual (`idle`, `running`, `succeeded`, `failed` o `timed_out`). Este estado es
-volátil: se pierde al reiniciar y no se comparte entre procesos.
+muestra el estado de la última tarea de entrenamiento y evaluación (`idle`,
+`running`, `succeeded`, `failed`, `cancelled` o `timed_out`). El estado se guarda
+en `runs/tasks.json` y sobrevive al reinicio; una tarea que quedó marcada como
+`running` sin proceso vivo pasa a `interrupted` al arrancar. `POST /api/tasks/cancel`
+detiene el proceso hijo. No se comparte entre procesos ni entre hosts.
 
 ### Acceso individual opcional
 
@@ -180,12 +182,62 @@ compatible. `./run-private.sh` llama a `./run.sh serve`, que puede intentar
 instalar dependencias si faltan; la primera instalación y `./get_model.sh`
 necesitan internet. **No se ha verificado la instalación de PyTorch ni el
 rendimiento del modelo en Termux**: dependen del teléfono, Android y los paquetes
-compatibles disponibles. Si falla la instalación no afirmamos que el modo local
-funcione en ese dispositivo. El MCP de KRONOS es independiente y todavía no
-está conectado a NEXUS.
+compatibles disponibles; `torch` no publica ruedas oficiales para Android. Si
+falla la instalación, NEXUS sigue funcionando con el arnés determinista o con un
+proveedor API. El cliente MCP de KRONOS está implementado y probado contra un
+servidor MCP de prueba (`tests/fixtures/mcp_echo.py`), pero **no se ha conectado
+al backend KRONOS real** ni verificado en el teléfono.
 
 Localhost limita la exposición de red, pero no aísla completamente otros
 procesos del teléfono. Usa bloqueo de pantalla, protege las copias de seguridad,
 no compartas credenciales y revisa los archivos locales y logs. Este modo no
 cifra por sí mismo esos archivos. No uses un proxy público ni cambies el modo
 privado para escuchar en todas las interfaces.
+
+## Qué hay en la UI
+
+`http://127.0.0.1:8080` sirve un cliente sin estilos ni scripts inline (CSP
+estricta): mensajes por SSE, botón de detención (`AbortController`), historial en
+`localStorage`, exportación a Markdown, reintento, panel de estado con muestras
+cada 10 s, gráfica del benchmark y tabla de resultados. `web/avatar-demo.html`
+es la demo del avatar conectada al agente real por `/api/chat`.
+
+## Endpoints
+
+| Ruta | Método | Notas |
+| --- | --- | --- |
+| `/api/chat` | POST | SSE; 4 conversaciones simultáneas; token de API si hay proveedor |
+| `/api/health`, `/api/ready`, `/api/metrics` | GET | liveness, readiness y métricas Prometheus en texto |
+| `/api/status` | GET | motor, índice, tareas, proveedor |
+| `/api/config` | GET | configuración validada, solo lectura |
+| `/api/tasks`, `/api/tasks/cancel` | GET, POST | estado persistente y cancelación (admin) |
+| `/api/train`, `/api/eval` | POST | tareas en segundo plano (admin) |
+| `/api/docs`, `/api/docs/delete`, `/api/rag/reindex` | GET, POST | gestión de documentos (admin) |
+| `/api/memory`, `/api/memory/forget` | GET, POST | memoria de la identidad autenticada |
+| `/api/conversations[/{id}]` | GET, DELETE | historial por identidad, `?format=md` |
+| `/api/users` | GET, POST | alta, rotación y revocación (admin, nunca devuelve hashes) |
+| `/api/openapi.yaml` | GET | especificación OpenAPI 3.1 |
+
+La especificación completa está en [`docs/openapi.yaml`](docs/openapi.yaml).
+
+## Operación
+
+```bash
+./run.sh test          # suite unittest
+./run.sh lint          # ruff + node --check
+./run.sh bench         # tokens/s y RSS (o "no disponible" sin torch)
+./run.sh loadtest --requests 50 --concurrency 5
+./run.sh backup --keep 7
+./run.sh restore RUTA.tar.gz --dry-run
+```
+
+Copia de seguridad, restauración segura, Docker, systemd y Termux están en
+[docs/DEPLOY.md](docs/DEPLOY.md) y [docs/TERMUX.md](docs/TERMUX.md).
+
+## MCP
+
+`src/mcp.py` habla MCP por stdio con servidores locales. Solo registra las
+herramientas incluidas en `allow_tools`, aplica tiempos máximos, limita el tamaño
+de mensaje, lanza el proceso con un entorno mínimo y marca la salida como
+`[MCP no confiable]`. Ejemplo de configuración y reglas para KRONOS en
+[docs/TERMUX.md](docs/TERMUX.md#5-kronos-mcp).

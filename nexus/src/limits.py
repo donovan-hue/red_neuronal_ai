@@ -73,3 +73,43 @@ def reserve_daily_call(db_path, limit, *, now=None):
     finally:
         if connection is not None:
             connection.close()
+
+
+def reserve_daily_tokens(db_path, limit, tokens, *, now=None):
+    """Reserva un presupuesto diario de tokens (aproximado) por día UTC.
+
+    Se reserva antes de la llamada y no se devuelve: un fallo del proveedor también
+    consume presupuesto, igual que ocurre con la facturación real.
+    """
+    import datetime
+    if isinstance(limit, bool) or not isinstance(limit, int) or limit < 1:
+        raise ValueError('El límite diario de tokens debe ser un entero positivo')
+    if isinstance(tokens, bool) or not isinstance(tokens, int) or tokens < 1:
+        tokens = 1
+    timestamp = time.time() if now is None else now
+    day = datetime.datetime.fromtimestamp(timestamp, datetime.timezone.utc).date().isoformat()
+    connection = None
+    try:
+        connection = sqlite3.connect(db_path, timeout=2, isolation_level=None)
+        connection.execute('PRAGMA busy_timeout=2000')
+        connection.execute('BEGIN IMMEDIATE')
+        connection.execute('CREATE TABLE IF NOT EXISTS provider_tokens '
+                           '(day TEXT PRIMARY KEY, count INTEGER NOT NULL)')
+        cutoff = (datetime.date.fromisoformat(day) - datetime.timedelta(days=30)).isoformat()
+        connection.execute('DELETE FROM provider_tokens WHERE day < ?', (cutoff,))
+        row = connection.execute('SELECT count FROM provider_tokens WHERE day = ?', (day,)).fetchone()
+        used = row[0] if row else 0
+        allowed = used + tokens <= limit
+        if allowed:
+            connection.execute('INSERT INTO provider_tokens(day, count) VALUES (?, ?) '
+                               'ON CONFLICT(day) DO UPDATE SET count = count + ?',
+                               (day, tokens, tokens))
+        connection.execute('COMMIT')
+        return allowed
+    except (sqlite3.Error, OSError, ValueError, OverflowError) as exc:
+        if connection is not None and connection.in_transaction:
+            connection.rollback()
+        raise LimitStoreError('No se pudo comprobar el presupuesto diario') from exc
+    finally:
+        if connection is not None:
+            connection.close()

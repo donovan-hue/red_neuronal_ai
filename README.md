@@ -7,7 +7,17 @@ Este repositorio contiene **dos demostradores separados**:
 
 No comparten checkpoints ni rutas de API.
 
-La lista única de desarrollo pendiente está en [PENDIENTES.md](PENDIENTES.md).
+La lista de desarrollo está en [PENDIENTES.md](PENDIENTES.md), el estado real y lo
+no verificado en [nexus/docs/ROADMAP.md](nexus/docs/ROADMAP.md), y los cambios de
+esta revisión en [CHANGELOG.md](CHANGELOG.md).
+
+```bash
+python -m pip install -r requirements.txt -r requirements-dev.txt
+python -m unittest discover -s tests      # suite completa
+python -m ruff check .                    # estilo
+python nexus_single.py selftest           # 84/84
+python checklist_local/server.py --run    # panel local
+```
 
 ## Demostrador clásico
 
@@ -30,6 +40,10 @@ cd nexus
 ./run.sh train                # entrenar
 ./run.sh serve                # interfaz y API en :8080
 ./run.sh eval --arms rawlm,lm_cot,tools,tools+router --n 6
+./run.sh test                 # suite unittest
+./run.sh lint                 # ruff + node --check
+./run.sh bench                # tokens/s (o "no disponible" sin torch)
+./run.sh backup --keep 7      # copia de seguridad del estado
 ```
 
 Los artefactos se guardan bajo `nexus/models`, `nexus/data` y `nexus/runs`, excluidos de Git. Para descargar el checkpoint publicado:
@@ -41,7 +55,31 @@ cd nexus
 
 NEXUS deshabilita la ejecución de Python porque un subproceso con `-I` no es un sandbox. Para habilitar un proveedor API de pago, configura `NEXUS_API_TOKEN`; para acciones administrativas configura además `NEXUS_ADMIN_TOKEN`. No expongas un servidor sin esos controles en un entorno público.
 
-Las limitaciones y resultados experimentales se documentan en `nexus/README.md` y `nexus/docs/`.
+La UI (`http://127.0.0.1:8080`) usa SSE con botón de detención, historial local,
+exportación a Markdown, panel de estado y gráfica del benchmark; todo sin estilos
+ni scripts inline (CSP estricta). `nexus/web/avatar-demo.html` conecta el avatar con
+el agente real.
+
+Endpoints principales: `/api/chat`, `/api/health`, `/api/ready`, `/api/metrics`,
+`/api/status`, `/api/tasks` (y `cancel`), `/api/train`, `/api/eval`, `/api/docs`
+(y `delete`), `/api/rag/reindex`, `/api/memory` (y `forget`), `/api/conversations`,
+`/api/users` y `/api/openapi.yaml`. La especificación OpenAPI 3.1 está en
+`nexus/docs/openapi.yaml`.
+
+Documentación: [nexus/README.md](nexus/README.md) (uso y seguridad),
+[nexus/docs/ARCHITECTURE.md](nexus/docs/ARCHITECTURE.md),
+[nexus/docs/RESULTS.md](nexus/docs/RESULTS.md),
+[nexus/docs/DEPLOY.md](nexus/docs/DEPLOY.md) (Docker, systemd, Caddy),
+[nexus/docs/TERMUX.md](nexus/docs/TERMUX.md) y
+[SECURITY.md](SECURITY.md).
+
+Despliegue rápido con Docker:
+
+```bash
+cp .env.example .env    # define NEXUS_ADMIN_TOKEN y NEXUS_API_TOKEN
+docker compose up -d --build
+curl -fsS http://127.0.0.1:8080/api/health
+```
 
 ### Simulación local con avatar
 
@@ -51,7 +89,10 @@ Desde la raíz del repositorio:
 python3 nexus_single.py serve 8080
 ```
 
-Abre `http://127.0.0.1:8080`. Esta UI es una conversación guionizada de demostración, con avatar SVG local; no envía los mensajes a una API. El servidor se limita a `127.0.0.1` por defecto.
+Abre `http://127.0.0.1:8080`. Esta UI de un solo archivo es una conversación
+guionizada de demostración con avatar SVG local; no envía los mensajes a una API.
+Para hablar con el agente real usa `./run.sh serve` (o la demo del avatar en
+`nexus/web/avatar-demo.html`). El servidor se limita a `127.0.0.1` por defecto.
 
 El entrenamiento de la API clásica prepara una copia y solo reemplaza el modelo
 activo después de guardar el checkpoint correctamente. Los bloqueos son por

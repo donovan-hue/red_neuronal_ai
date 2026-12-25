@@ -1,4 +1,3 @@
-import json
 import os
 import sys
 import tempfile
@@ -11,12 +10,13 @@ import api
 from model import RedNeuronal
 
 sys.path.insert(0, str(ROOT / "nexus" / "src"))
-import nexus_single
 import tools
-from engine import APIEngine
 from agent import Agent
+from engine import APIEngine
 from rag import BM25
 from server import Handler, _safe_error
+
+import nexus_single
 
 
 class CalculatorTests(unittest.TestCase):
@@ -182,9 +182,14 @@ class SingleFileTests(unittest.TestCase):
         self.assertNotIn("XMLHttpRequest", nexus_single.HTML)
         self.assertNotIn("WebSocket", nexus_single.HTML)
         static_demo = (ROOT / "nexus" / "web" / "avatar-demo.html").read_text(encoding="utf-8")
-        expected_demo = nexus_single.HTML.replace(nexus_single._avatar_uri, "/nexus-avatar.svg")
-        self.assertEqual(static_demo, expected_demo)
+        # La demo del servidor es una conversación real contra /api/chat, sin script en línea.
+        self.assertIn("/avatar-demo.js", static_demo)
+        self.assertIn("/avatar-demo.css", static_demo)
+        self.assertNotIn("<script>", static_demo)
         self.assertIn("nexus-avatar.svg", static_demo)
+        demo_js = (ROOT / "nexus" / "web" / "avatar-demo.js").read_text(encoding="utf-8")
+        self.assertIn("'/api/chat'", demo_js)
+        self.assertIn("AbortController", demo_js)
 
 
 if __name__ == "__main__":

@@ -16,11 +16,23 @@ Uso:
   python3 nexus_single.py selftest           # benchmark interno, sale 1 si falla
 """
 from __future__ import annotations
-import ast, base64, html, json, math, os, random, re, sqlite3, sys, time
-import urllib.request, urllib.error
+
+import ast
+import base64
+import json
+import logging
+import math
+import os
+import random
+import re
+import sqlite3
+import sys
+import time
+import urllib.error
+import urllib.request
 from collections import Counter
-from threading import RLock
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from threading import RLock
 
 ROOT = os.path.dirname(os.path.abspath(__file__))
 DATA = os.path.join(ROOT, "nexus", "data") if os.path.isdir(os.path.join(ROOT, "nexus", "data")) else os.path.join(ROOT, "data")
@@ -37,14 +49,15 @@ def _ev(node):
     if isinstance(node, ast.Constant) and isinstance(node.value, (int, float)):
         return node.value
     if isinstance(node, ast.BinOp) and type(node.op) in _BIN:
-        l, r = _ev(node.left), _ev(node.right)
-        if isinstance(node.op, ast.Pow) and (abs(r) > 64 or abs(l) > 1e6):
+        left, right = _ev(node.left), _ev(node.right)
+        if isinstance(node.op, ast.Pow) and (abs(right) > 64 or abs(left) > 1e6):
             raise ValueError("exponente fuera de rango")
-        if isinstance(node.op, (ast.Div, ast.FloorDiv, ast.Mod)) and r == 0:
+        if isinstance(node.op, (ast.Div, ast.FloorDiv, ast.Mod)) and right == 0:
             raise ZeroDivisionError
-        value = {"Add": lambda: l + r, "Sub": lambda: l - r, "Mult": lambda: l * r,
-                 "Div": lambda: l / r, "FloorDiv": lambda: l // r, "Mod": lambda: l % r,
-                 "Pow": lambda: l ** r}[type(node.op).__name__]()
+        value = {"Add": lambda: left + right, "Sub": lambda: left - right,
+                 "Mult": lambda: left * right, "Div": lambda: left / right,
+                 "FloorDiv": lambda: left // right, "Mod": lambda: left % right,
+                 "Pow": lambda: left ** right}[type(node.op).__name__]()
         if isinstance(value, int) and value.bit_length() > 256:
             raise ValueError("resultado fuera de rango")
         if isinstance(value, float) and (not math.isfinite(value) or abs(value) > 1e100):
@@ -84,9 +97,10 @@ _RULES = [
     (r"\bmcd\b[^\d]*(\d+)[^\d]*(\d+)", lambda a, b: f"__gcd({a},{b})"),
     (r"residuo de dividir (\d+) entre (\d+)", lambda a, b: f"{a} % {b}"),
     (r"(\d+(?:\.\d+)?)\s*% de (\d+)", lambda a, b: f"({a}*{b})/100"),
+    (r"sumar? las cifras del numero (\d+)", lambda a: " + ".join(str(a))),
     (r"cifras del numero (\d+)", lambda a: " + ".join(str(a))),
     (r"mantiene (\d+) km/h durante (\d+)", lambda a, b: f"{a}*{b}"),
-    (r"velocidad de (\d+)[^\d]*(\d+)\s*h", lambda a, b: f"{a}*{b}"),
+    (r"velocidad de (\d+)[^\d]*(\d+)\s*(?:h|horas)", lambda a, b: f"{a}*{b}"),
     (r"convierte (\d+) km a m\b", lambda a: f"{a}*1000"),
     (r"convierte (\d+) h a min", lambda a: f"{a}*60"),
 ]
@@ -240,9 +254,17 @@ class Mem:
             self.c.close()
 
 # ------------------------------------------------------------------- proveedores
+_RATE_MAX_ADDRESSES = 5000
+
+
 def rate_allowed(address, limit):
+    """Ventana móvil de 60 s con poda de direcciones inactivas y tope de memoria."""
     current = time.monotonic()
     with _RATE_LOCK:
+        for key in [k for k, stamps in _RATE.items() if not stamps or current - stamps[-1] >= 60]:
+            del _RATE[key]
+        if address not in _RATE and len(_RATE) >= _RATE_MAX_ADDRESSES:
+            return False
         calls = [stamp for stamp in _RATE.get(address, []) if current - stamp < 60]
         if len(calls) >= limit:
             _RATE[address] = calls
@@ -254,7 +276,8 @@ def rate_allowed(address, limit):
 
 def llm(messages, max_new=700, temp=0.3):
     """Una sola interfaz para los 3 proveedores frontier. None si no hay clave."""
-    key = lambda n: os.environ.get(n)
+    def key(name):
+        return os.environ.get(name)
     if key("OPENAI_API_KEY"):
         req = urllib.request.Request("https://api.openai.com/v1/chat/completions",
             data=json.dumps({"model": os.environ.get("NEXUS_MODEL", "gpt-4o-mini"), "messages": messages,
@@ -404,7 +427,7 @@ def _arith(r):
 def _expr(r):
     nums = [r.randint(2, 19)]; ops = [r.choice("+-*") for _ in range(r.randint(1, 2))]
     for _ in ops: nums.append(r.randint(2, 13))
-    e = str(nums[0]) + "".join(f" {o} {x}" for o, x in zip(ops, nums[1:]))
+    e = str(nums[0]) + "".join(f" {o} {x}" for o, x in zip(ops, nums[1:], strict=False))
     return f"Evalua la expresion: {e}", f"{eval(e)}"
 def _pct(r):
     p = r.choice([5, 10, 15, 20, 25, 50]); n = r.randint(2, 40) * 20
@@ -557,7 +580,8 @@ class H(BaseHTTPRequestHandler):
             def ev(o):
                 self.wfile.write(f"data: {json.dumps(o, ensure_ascii=False)}\n\n".encode()); self.wfile.flush()
             try:
-                memory = Mem(DB)
+                # Memoria efímera por petición: no se comparten hechos entre clientes.
+                memory = Mem(":memory:")
                 try:
                     r = solve(q, H.idx, memory, emit=lambda e: ev(e))
                     a = r["answer"]
@@ -566,8 +590,9 @@ class H(BaseHTTPRequestHandler):
                     ev({"type": "done", "plan": r["plan"], "via": r["via"], "verified": r["verified"]})
                 finally:
                     memory.close()
-            except Exception as e:
-                ev({"type": "error", "text": f"{type(e).__name__}: {e}"})
+            except Exception:
+                logging.exception("Error en /api/ask")
+                ev({"type": "error", "text": "error interno; revisa el log local"})
         elif self.path == "/api/ask":
             self._w(400, {"e": "falta q"})
         else:
