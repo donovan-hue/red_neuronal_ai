@@ -145,7 +145,7 @@ def run_one(key):
             checked.append(source.name)
         # El demostrador de un solo archivo mantiene su script embebido.
         single = (ROOT / "nexus_single.py").read_text(encoding="utf-8")
-        match = re.search(r"<script>(.*?)</script>", single, re.S)
+        match = re.search(r"<script>(.*?)</script>", single, re.S | re.I)
         if not match:
             return False, "No se encontró script inline en nexus_single.py."
         with tempfile.NamedTemporaryFile("w", suffix=".js", encoding="utf-8", delete=False) as tmp:

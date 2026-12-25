@@ -90,7 +90,7 @@ jobs:
       - name: Hash del modelo clásico
         run: sha256sum -c modelo.npz.sha256
       - name: Configuración válida
-        run: cd nexus/src && python -c "import config; config.load(); print('config ok')"
+        run: cd nexus && python -c "import sys; sys.path.insert(0, 'src'); import config; config.load('config.json'); print('config ok')"
       - name: Arnes determinista
         run: python nexus_single.py selftest
       - name: Contratos locales

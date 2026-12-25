@@ -33,13 +33,13 @@ need_torch() {
 need_python_deps() {
   "$PYTHON" -c "import numpy, tokenizers, httpx" 2>/dev/null || {
     echo "[deps] instalando numpy, tokenizers y httpx en .venv…"
-    "$PYTHON" -m pip install -q 'numpy==2.4.6' 'tokenizers==0.21.1' 'httpx==0.29.0'
+    "$PYTHON" -m pip install -q 'numpy==2.2.6' 'tokenizers==0.21.1' 'httpx==0.29.0'
   }
 }
 need_base_deps() {
   "$PYTHON" -c "import numpy, httpx, flask" 2>/dev/null || {
     echo "[deps] instalando numpy, httpx y flask en .venv…"
-    "$PYTHON" -m pip install -q 'numpy==2.4.6' 'httpx==0.29.0' 'Flask==3.1.3'
+    "$PYTHON" -m pip install -q 'numpy==2.2.6' 'httpx==0.29.0' 'Flask==3.1.3'
   }
 }
 need_all() { need_torch; need_python_deps; }
