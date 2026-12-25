@@ -176,6 +176,111 @@ class ProviderError(RuntimeError):
     pass
 
 
+def chatml(messages):
+    """Plantilla ChatML explícita (Qwen y otros instruct). Evita depender del servidor."""
+    parts = []
+    for message in messages:
+        role = {"system": "system", "assistant": "assistant"}.get(message.get("role"), "user")
+        parts.append(f"<|im_start|>{role}\n{neutralize(message.get('content', ''))}<|im_end|>\n")
+    parts.append("<|im_start|>assistant\n")
+    return "".join(parts)
+
+
+class LocalHTTPEngine:
+    """Modelo en el propio dispositivo vía llama.cpp, hablando su API nativa.
+
+    Se arma la plantilla ChatML aquí a propósito: si se deja al servidor, algunos
+    builds ignoran la plantilla del modelo y devuelven la continuación del prompt.
+    """
+    kind = "api"
+
+    def __init__(self, cfg, base_url=None):
+        import httpx
+        self.httpx = httpx
+        self.cfg = cfg
+        raw = base_url or os.environ.get("NEXUS_LOCAL_URL") or \
+            cfg["providers"]["local_llm"]["base_url"]
+        root = str(raw).rstrip("/")
+        if root.endswith("/v1"):
+            root = root[:-3]
+        self.root = root
+        self.model = os.environ.get("NEXUS_LOCAL_MODEL", "local")
+        self.timeout = float(os.environ.get("NEXUS_PROVIDER_TIMEOUT", "300"))
+        self.last_usage = {"in": 0, "out": 0}
+        self.last_cost = 0.0
+
+    # ---------- utilidades ----------
+    @staticmethod
+    def _payload(prompt, max_new, temperature, stream):
+        return {"prompt": prompt, "n_predict": int(max_new),
+                "temperature": float(temperature), "top_p": 0.9,
+                "repeat_penalty": 1.1, "stream": bool(stream),
+                "stop": ["<|im_end|>", "<|im_start|>", "<|endoftext|>"]}
+
+    def _check(self, response):
+        code = int(getattr(response, "status_code", 200) or 200)
+        if code >= 400:
+            raise ProviderError(f"el modelo local devolvió HTTP {code}")
+
+    def available(self):
+        return local_server_reachable(self.root + "/v1")
+
+    # ---------- contrato del motor ----------
+    def complete(self, prompt, max_new=600, temperature=0.4, top_k=None, top_p=None,
+                 stop=None, messages=None, stream_cb=None):
+        msgs = messages or [{"role": "user", "content": prompt}]
+        body = self._payload(chatml(msgs), max_new, temperature, stream=False)
+        try:
+            response = self.httpx.post(self.root + "/completion", json=body, timeout=self.timeout)
+        except self.httpx.HTTPError as exc:
+            raise ProviderError("fallo de red con el modelo local") from exc
+        self._check(response)
+        data = response.json()
+        text = (data.get("content") or "").strip()
+        tokens = data.get("usage") or {}
+        self.last_usage = {"in": int(tokens.get("prompt_tokens") or 0),
+                           "out": int(tokens.get("completion_tokens") or 0)}
+        return text
+
+    def stream(self, prompt, **kw):
+        msgs = kw.pop("messages", None) or [{"role": "user", "content": prompt}]
+        max_new = int(kw.pop("max_new", 400))
+        temperature = float(kw.pop("temperature", 0.3))
+        kw.pop("stream_cb", None)
+        body = self._payload(chatml(msgs), max_new, temperature, stream=True)
+        try:
+            with self.httpx.stream("POST", self.root + "/completion", json=body,
+                                   timeout=self.timeout) as response:
+                self._check(response)
+                for line in response.iter_lines():
+                    if not line or not line.startswith("data:"):
+                        continue
+                    payload = line[5:].strip()
+                    if payload in ("", "[DONE]"):
+                        continue
+                    try:
+                        event = json.loads(payload)
+                    except json.JSONDecodeError:
+                        continue
+                    piece = event.get("content") or ""
+                    if piece:
+                        yield piece
+                    if event.get("stop"):
+                        break
+        except ProviderError:
+            raise
+        except self.httpx.HTTPError as exc:
+            raise ProviderError("fallo de red con el modelo local") from exc
+
+    def choice(self, prompt, options):
+        return []
+
+    def info(self):
+        return {"kind": "api", "provider": "local_llm", "model": self.model,
+                "local": True, "base_url": self.root, "tokens": dict(self.last_usage),
+                "last_cost_usd": 0.0}
+
+
 def local_server_reachable(base_url, timeout=1.5):
     """¿Hay un servidor OpenAI-compatible escuchando? (llama.cpp en el teléfono)."""
     try:
@@ -506,6 +611,14 @@ def _build_engines(cfg, force=None):
 
 def make_engine(cfg, force=None):
     """Devuelve el motor configurado. ``routing.mode=auto`` construye un router."""
+    if force in (None, "auto", "local_llm"):
+        # El modelo del dispositivo manda: es gratis, privado y no depende de claves.
+        try:
+            local_http = LocalHTTPEngine(cfg)
+            if local_http.available():
+                return local_http
+        except Exception as exc:
+            LOG.info("local_http_unavailable reason=%s", type(exc).__name__)
     which = "local" if os.environ.get("NEXUS_PRIVATE_MODE") == "1" else (force or cfg.get("provider", "auto"))
     if which == "local":
         try:

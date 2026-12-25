@@ -37,9 +37,28 @@ class StubLocalModel(BaseHTTPRequestHandler):
 
     def do_POST(self):
         length = int(self.headers.get("Content-Length") or 0)
-        self.rfile.read(length)
+        raw = self.rfile.read(length)
         if self.headers.get("Authorization"):
             self.send_error(401)
+            return
+        if self.path.startswith("/completion"):
+            body = json.loads(raw or b"{}")
+            prompt = body.get("prompt", "")
+            if "<|im_start|>assistant\n" not in prompt:
+                self._json({"content": "PLANTILLA AUSENTE"})
+                return
+            if not body.get("stream"):
+                self._json({"content": "Hola, soy Sábado.",
+                            "usage": {"prompt_tokens": 7, "completion_tokens": 4}})
+                return
+            self.send_response(200)
+            self.send_header("Content-Type", "text/event-stream")
+            self.end_headers()
+            for piece in ("Hola", ", soy ", "Sábado."):
+                chunk = json.dumps({"content": piece}, ensure_ascii=False)
+                self.wfile.write(f"data: {chunk}\n\n".encode())
+            self.wfile.write(f"data: {json.dumps({'content': '', 'stop': True})}\n\n".encode())
+            self.wfile.flush()
             return
         self._json({"choices": [{"message": {"content": "Hola, soy Sábado."}}],
                     "usage": {"prompt_tokens": 5, "completion_tokens": 4}})
@@ -140,6 +159,28 @@ class LocalModelTests(unittest.TestCase):
         import agent
         self.assertIn("Sábado", agent.SYS_TMPL)
         self.assertNotIn("Eres NEXUS", agent.SYS_TMPL)
+
+    def test_native_local_engine_uses_chatml(self):
+        eng = engine.LocalHTTPEngine(self.cfg, f"http://127.0.0.1:{self.port}/v1")
+        self.assertTrue(eng.available())
+        self.assertEqual(eng.complete("hola", max_new=8), "Hola, soy Sábado.")
+        self.assertEqual(eng.info()["provider"], "local_llm")
+
+    def test_native_local_engine_streams(self):
+        eng = engine.LocalHTTPEngine(self.cfg, f"http://127.0.0.1:{self.port}")
+        pieces = list(eng.stream("", messages=[{"role": "user", "content": "hola"}], max_new=16))
+        self.assertEqual("".join(pieces), "Hola, soy Sábado.")
+
+    def test_chatml_markers(self):
+        prompt = engine.chatml([{"role": "system", "content": "eres sábado"},
+                                {"role": "user", "content": "hola"}])
+        self.assertTrue(prompt.startswith("<|im_start|>system\n"))
+        self.assertIn("<|im_start|>user\nhola<|im_end|>", prompt)
+        self.assertTrue(prompt.endswith("<|im_start|>assistant\n"))
+
+    def test_make_engine_prefers_the_phone_model(self):
+        eng = engine.make_engine(self.cfg)
+        self.assertIsInstance(eng, engine.LocalHTTPEngine)
 
     def test_scripts_document_local_model(self):
         text = (ROOT / "nexus" / "scripts" / "set_local_model.sh").read_text(encoding="utf-8")
