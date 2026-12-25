@@ -91,10 +91,13 @@ if [ "$QUICK" = "0" ]; then
       r=$(curl -s -o /dev/null -w '%{http_code}' "http://127.0.0.1:$PORT/api/ready")
       n=$(curl -s -o /dev/null -w '%{http_code}' "http://127.0.0.1:$PORT/no-existe")
       m=$(curl -s -o /dev/null -w '%{http_code}' "http://127.0.0.1:$PORT/v1/models")
-      if [ "$h" = "200" ] && [ "$i" = "200" ] && { [ "$r" = "200" ] || [ "$r" = "503" ]; } && [ "$n" = "404" ] && [ "$m" = "200" ]; then
-        pass "servidor: health=$h index=$i ready=$r v1/models=$m desconocida=$n"
+      a=$(curl -s -o /dev/null -w '%{http_code}' "http://127.0.0.1:$PORT/app.js")
+      c=$(curl -s -o /dev/null -w '%{http_code}' "http://127.0.0.1:$PORT/style.css")
+      if [ "$h" = "200" ] && [ "$i" = "200" ] && { [ "$r" = "200" ] || [ "$r" = "503" ]; } \
+         && [ "$n" = "404" ] && [ "$m" = "200" ] && [ "$a" = "200" ] && [ "$c" = "200" ]; then
+        pass "servidor: health=$h index=$i app.js=$a css=$c ready=$r v1/models=$m 404=$n"
       else
-        bad "servidor: health=$h index=$i ready=$r desconocida=$n"
+        bad "servidor: health=$h index=$i app.js=$a css=$c ready=$r v1/models=$m 404=$n"
       fi
     else
       bad "el servidor no respondió en el puerto $PORT (ver $slog)"

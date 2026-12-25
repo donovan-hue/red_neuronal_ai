@@ -60,6 +60,23 @@ class WebContractTests(unittest.TestCase):
                                         capture_output=True, text=True, timeout=60)
                 self.assertEqual(result.returncode, 0, result.stderr)
 
+    def test_every_id_used_by_app_js_exists_in_index(self):
+        app = (WEB / "app.js").read_text(encoding="utf-8")
+        html = (WEB / "index.html").read_text(encoding="utf-8")
+        used = set(re.findall(r"""\$\('#([\w-]+)'\)""", app))
+        used |= set(re.findall(r"""getElementById\(['"]([\w-]+)['"]\)""", app))
+        used |= set(re.findall(r"""querySelector\(['"]#([\w-]+)['"]\)""", app))
+        self.assertTrue(used)
+        declared = set(re.findall(r'id="([\w-]+)"', html))
+        self.assertEqual(sorted(used - declared), [])
+
+    def test_app_never_injects_html_from_server(self):
+        app = (WEB / "app.js").read_text(encoding="utf-8")
+        for risky in ("innerHTML", "outerHTML", "insertAdjacentHTML", "document.write"):
+            self.assertNotIn(risky, app)
+        self.assertIn("textContent", app)
+        self.assertIn("event.type === 'error'", app)
+
     def test_favicon_and_styles_exist(self):
         self.assertTrue((WEB / "favicon.svg").is_file())
         css = (WEB / "style.css").read_text(encoding="utf-8")
