@@ -117,14 +117,20 @@ jobs:
       - run: docker build -t nexus:ci .
       - name: Arranque y healthcheck
         run: |
-          docker run -d --name nexus-ci -p 8080:8080 nexus:ci
-          for _ in $(seq 1 30); do
-            if curl -fsS http://127.0.0.1:8080/api/health >/dev/null; then break; fi
+          # Dentro del contenedor escucha en 0.0.0.0 (necesario para el mapeo de
+          # puertos) y fuera se publica SOLO en loopback del runner.
+          docker run -d --name nexus-ci \
+            -e NEXUS_HOST=0.0.0.0 -e NEXUS_ALLOW_PUBLIC=1 \
+            -p 127.0.0.1:8080:8080 nexus:ci
+          ok=0
+          for _ in $(seq 1 45); do
+            if curl -fsS http://127.0.0.1:8080/api/health >/dev/null 2>&1; then ok=1; break; fi
             sleep 2
           done
+          docker logs nexus-ci || true
           curl -fsS http://127.0.0.1:8080/api/health
-          docker logs nexus-ci
           docker rm -f nexus-ci
+          [ "$ok" = "1" ] || { echo "el contenedor no respondió en /api/health"; exit 1; }
 
   model:
     name: Modelo PyTorch (no bloqueante)

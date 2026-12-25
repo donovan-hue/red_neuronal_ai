@@ -50,6 +50,13 @@ class ProviderConfigTests(unittest.TestCase):
                 self.assertIn(marker, text)
 
 
+class CiDockerTests(unittest.TestCase):
+    def test_container_binds_publicly_but_publishes_on_loopback(self):
+        workflow = (ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
+        self.assertIn("NEXUS_HOST=0.0.0.0", workflow)
+        self.assertIn("NEXUS_ALLOW_PUBLIC=1", workflow)
+        self.assertIn("-p 127.0.0.1:8080:8080", workflow)
+
 class InstallScriptsTests(unittest.TestCase):
     def test_install_and_serve_scripts_are_valid_bash(self):
         for name in ("install_termux.sh", "install_home.sh", "serve_termux.sh",
