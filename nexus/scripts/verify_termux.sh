@@ -7,7 +7,11 @@ set -u
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 cd "$ROOT" || exit 2
 PY="${PYTHON:-$ROOT/.venv/bin/python}"
-PORT="${VERIFY_PORT:-8099}"
+PORT="${VERIFY_PORT:-}"
+if [ -z "$PORT" ] && [ -x "$PY" ]; then
+  PORT=$("$PY" -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1",0)); print(s.getsockname()[1]); s.close()')
+fi
+PORT="${PORT:-8099}"
 QUICK=0
 [ "${1:-}" = "--quick" ] && QUICK=1
 LOGDIR="${HOME:-$ROOT}"
