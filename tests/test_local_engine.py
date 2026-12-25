@@ -113,6 +113,34 @@ class LocalModelTests(unittest.TestCase):
         with self.assertRaises(config.ConfigError):
             config.validate(cfg)
 
+    def test_local_prompt_is_short_spanish_and_has_no_tools(self):
+        import server
+        prompt = server.LOCAL_SYSTEM_PROMPT
+        self.assertIn("Sábado", prompt)
+        self.assertIn("español", prompt)
+        self.assertNotIn("NEXUS", prompt)
+        self.assertNotIn("Accion:", prompt)
+        self.assertLess(len(prompt), 500)
+
+    def test_local_messages_keep_order_and_limit_history(self):
+        import server
+        history = [{"role": "user", "content": f"pregunta {i}"} for i in range(10)]
+        messages = server.local_chat_messages("¿qué hora es?", history)
+        self.assertEqual(messages[0]["role"], "system")
+        self.assertEqual(messages[-1], {"role": "user", "content": "¿qué hora es?"})
+        self.assertEqual(sum(1 for m in messages if m["role"] == "user"), 7)
+        self.assertEqual(len(messages), 1 + 6 + 1)
+
+    def test_tool_name_noise_is_removed_from_local_answers(self):
+        import server
+        self.assertEqual(server.clean_local_answer("recall"), "")
+        self.assertEqual(server.clean_local_answer("Hola\nrecall\n¿Cómo estás?"), "Hola\n¿Cómo estás?")
+
+    def test_agent_prompt_uses_sabado_name(self):
+        import agent
+        self.assertIn("Sábado", agent.SYS_TMPL)
+        self.assertNotIn("Eres NEXUS", agent.SYS_TMPL)
+
     def test_scripts_document_local_model(self):
         text = (ROOT / "nexus" / "scripts" / "set_local_model.sh").read_text(encoding="utf-8")
         for marker in ("llama-server", "NEXUS_LOCAL_URL", "--small", "--large", "--status",

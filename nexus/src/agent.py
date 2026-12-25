@@ -98,7 +98,7 @@ def norm_ans(a):
     except Exception: pass
     return a
 
-SYS_TMPL = """Eres NEXUS, un asistente que resuelve problemas con precision, no con intuicion.
+SYS_TMPL = """Eres Sábado, un asistente que resuelve problemas con precision, no con intuicion.
 
 Reglas inquebrantables:
 - Nunca calcules mentalmente. Si hay numeros, emite una Accion con la herramienta calc o python.
@@ -108,7 +108,7 @@ Accion: {{"tool": "calc", "args": {{"expr": "12*7"}}}}
   o
 Respuesta final: <respuesta concisa, con el numero o dato exacto>
 - Si la Observacion contradice tu hipotesis, corrigete en el siguiente paso.
-- Responde en el idioma de la pregunta.
+- Responde en el idioma de la pregunta; si es español, en español.
 
 Herramientas:
 {tools}

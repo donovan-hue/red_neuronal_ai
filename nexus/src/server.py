@@ -163,6 +163,36 @@ def _isolated_agent(handler, agent):
     return clone, memory
 
 
+LOCAL_SYSTEM_PROMPT = (
+    "Eres Sábado, un asistente que corre dentro del teléfono del usuario, sin internet. "
+    "Responde siempre en el idioma de la pregunta; si te escriben en español, contesta en "
+    "español. Sé directo y útil, con oraciones cortas. Si no sabes algo, dilo. "
+    "No escribas planes, pasos, etiquetas ni nombres de herramientas: solo la respuesta."
+)
+
+
+_TOOL_WORDS = {"recall", "remember", "calc", "search", "now", "plan", "plan:", "acción", "accion"}
+
+
+def clean_local_answer(text):
+    """Quita líneas que son solo el nombre de una herramienta (el 0.5B suele soltarlas)."""
+    lines = [line for line in (text or "").splitlines() if line.strip().lower() not in _TOOL_WORDS]
+    return "\n".join(lines).strip()
+
+
+def local_chat_messages(question, history=None, limit=6):
+    """Mensajes mínimos para un modelo chico: sin plan, sin verificador, sin herramientas."""
+    messages = [{"role": "system", "content": LOCAL_SYSTEM_PROMPT}]
+    for item in (history or [])[-limit:]:
+        if not isinstance(item, dict):
+            continue
+        role, text = item.get("role"), item.get("content")
+        if role in ("user", "assistant") and isinstance(text, str) and text.strip():
+            messages.append({"role": role, "content": text.strip()[:2000]})
+    messages.append({"role": "user", "content": (question or "").strip()})
+    return messages
+
+
 def tune_for_small_local(cfg, info):
     """Ajusta el agente cuando el motor es un modelo chico en el teléfono.
 
@@ -911,6 +941,41 @@ class Handler(BaseHTTPRequestHandler):
             except (ValueError, OSError):
                 _LOG.warning("conversation_store_failed")
 
+    def _local_direct(self, q, history, emit):
+        """Charla directa con el modelo del teléfono: sin agente, plan ni votos."""
+        eng = _STATE["engine"]
+        usage = None
+        pieces = []
+        try:
+            for piece in eng.stream("", messages=local_chat_messages(q, history),
+                                    max_new=400, temperature=0.3):
+                pieces.append(piece)
+                emit({"type": "token", "text": piece})
+        except (BrokenPipeError, ConnectionResetError):
+            return
+        except Exception as exc:
+            _LOG.exception("Error en la charla directa con el modelo local")
+            emit({"type": "error", "message": _safe_error(exc)})
+            return
+        answer = clean_local_answer("".join(pieces))
+        usage = getattr(eng, "last_usage", None)
+        if isinstance(usage, dict):
+            METRICS.inc("nexus_model_tokens_total", usage.get("in", 0), direction="in")
+            METRICS.inc("nexus_model_tokens_total", usage.get("out", 0), direction="out")
+        conversation_id = None
+        store = _conversation_store()
+        if store is not None:
+            conversation_id = getattr(self, "_conversation_id", None) or uuid.uuid4().hex[:16]
+            try:
+                store.add(_identity(self), conversation_id, "user", q)
+                store.add(_identity(self), conversation_id, "assistant", answer)
+            except (ValueError, OSError):
+                _LOG.warning("conversation_store_failed")
+        emit({"type": "done", "answer": answer, "trace": [], "sources": [], "guarded": False,
+              "verify_ok": True, "verify_note": "modelo local del teléfono",
+              "votes": None, "k": 1, "candidates": [], "conversation_id": conversation_id,
+              "usage": usage, "cost_usd": 0})
+
     def _stream_chat(self, agent, q, clean_history, requested_k):
         self.send_response(200)
         self.send_header("Content-Type", "text/event-stream; charset=utf-8")
@@ -956,7 +1021,11 @@ class Handler(BaseHTTPRequestHandler):
                       "votes": None, "k": 0, "candidates": [], "conversation_id": None,
                       "usage": None, "cost_usd": 0})
                 return
-            emit({"type": "start", "engine": _STATE["engine"].info()})
+            info = _STATE["engine"].info() if hasattr(_STATE["engine"], "info") else {}
+            if info.get("local"):
+                self._local_direct(q.strip(), clean_history, emit)
+                return
+            emit({"type": "start", "engine": info})
             result = agent.solve(q.strip(), history=clean_history,
                                  k=requested_k, on_token=on_token,
                                  emit=lambda event: emit({
