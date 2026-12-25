@@ -94,7 +94,7 @@ class InstallScriptsTests(unittest.TestCase):
     def test_engine_checker_gives_a_verdict(self):
         text = (ROOT / "nexus" / "scripts" / "test_engine.sh").read_text(encoding="utf-8")
         for marker in ("/api/status", "/api/chat", "VEREDICTO", "local_model",
-                       "set_local_model", "serve_termux.sh"):
+                       "serve_termux.sh", "--fg"):
             with self.subTest(marker=marker):
                 self.assertIn(marker, text)
 
