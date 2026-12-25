@@ -86,8 +86,9 @@ if [ "$QUICK" = "0" ]; then
       i=$(curl -s -o /dev/null -w '%{http_code}' "http://127.0.0.1:$PORT/")
       r=$(curl -s -o /dev/null -w '%{http_code}' "http://127.0.0.1:$PORT/api/ready")
       n=$(curl -s -o /dev/null -w '%{http_code}' "http://127.0.0.1:$PORT/no-existe")
-      if [ "$h" = "200" ] && [ "$i" = "200" ] && { [ "$r" = "200" ] || [ "$r" = "503" ]; } && [ "$n" = "404" ]; then
-        pass "servidor: health=$h index=$i ready=$r desconocida=$n"
+      m=$(curl -s -o /dev/null -w '%{http_code}' "http://127.0.0.1:$PORT/v1/models")
+      if [ "$h" = "200" ] && [ "$i" = "200" ] && { [ "$r" = "200" ] || [ "$r" = "503" ]; } && [ "$n" = "404" ] && [ "$m" = "200" ]; then
+        pass "servidor: health=$h index=$i ready=$r v1/models=$m desconocida=$n"
       else
         bad "servidor: health=$h index=$i ready=$r desconocida=$n"
       fi

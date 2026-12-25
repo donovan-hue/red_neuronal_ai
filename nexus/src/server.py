@@ -65,6 +65,51 @@ def _reply_error(handler, code, message, extra=None, error_code=None):
     return handler._send(code, payload, extra=extra)
 
 
+def _estimate_tokens(text):
+    """Aproximación de tokens (4 caracteres por token) para la respuesta OpenAI."""
+    return max(1, len(text or "") // 4)
+
+
+def _openai_request(req):
+    """Valida /v1/chat/completions y lo traduce al formato interno de NEXUS."""
+    messages = req.get("messages")
+    if not isinstance(messages, list) or not messages or len(messages) > 32:
+        raise ValueError("'messages' debe ser una lista de 1 a 32 mensajes")
+    system, history, pending_user = [], [], None
+    for item in messages:
+        if not isinstance(item, dict):
+            raise ValueError("cada mensaje debe ser un objeto")
+        role, content = item.get("role"), item.get("content")
+        if role not in ("system", "user", "assistant") or not isinstance(content, str):
+            raise ValueError("cada mensaje requiere role system/user/assistant y content de texto")
+        if len(content) > 8000:
+            raise ValueError("cada mensaje admite hasta 8000 caracteres")
+        text = content.strip()
+        if role == "system":
+            system.append(text)
+        elif role == "user":
+            if pending_user is not None:
+                history.append({"role": "user", "content": pending_user})
+            pending_user = text
+        else:
+            if pending_user is None:
+                raise ValueError("el primer mensaje del historial debe ser del usuario")
+            history.extend([{"role": "user", "content": pending_user},
+                            {"role": "assistant", "content": text}])
+            pending_user = None
+    if pending_user is None:
+        raise ValueError("falta un mensaje final del usuario")
+    if system:
+        pending_user = "Instrucciones del sistema: " + " ".join(system) + "\n\n" + pending_user
+    model = req.get("model") or "nexus"
+    if not isinstance(model, str) or not model.strip() or len(model) > 64:
+        raise ValueError("'model' debe ser texto de hasta 64 caracteres")
+    stream = req.get("stream", False)
+    if not isinstance(stream, bool):
+        raise ValueError("'stream' debe ser booleano")
+    return pending_user[:8000], history[-12:], model.strip(), stream
+
+
 def _safe_error(exc):
     """No expone mensajes de proveedores que podrían incluir URLs o credenciales."""
     return f"{type(exc).__name__}: error interno; revisa el log local"
@@ -72,6 +117,18 @@ def _safe_error(exc):
 
 def load_cfg():
     return config_module.load(CFG_PATH)
+
+
+def _isolated_agent(handler, agent):
+    """Copia del agente con memoria efímera: nada se comparte entre clientes."""
+    import agent as AG
+    cfg = copy.deepcopy(agent.cfg)
+    cfg["agent"]["memory_db"] = ""
+    cfg["agent"]["trajectory_exemplars"] = 0
+    memory = AG.T.Memory(":memory:", identity=_identity(handler))
+    clone = AG.Agent(cfg, agent.engine, index=agent.index, memory=memory,
+                     identity=_identity(handler))
+    return clone, memory
 
 
 def boot(force=False):
@@ -328,7 +385,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def _authenticate_api(self, path):
         auth_file = os.environ.get("NEXUS_AUTH_FILE", "")
-        if not path.startswith("/api/") or not auth_file:
+        if not (path.startswith("/api/") or path.startswith("/v1/")) or not auth_file:
             return True
         try:
             self.principal = auth.authenticate(auth_file, self.headers.get("Authorization", ""))
@@ -426,6 +483,11 @@ class Handler(BaseHTTPRequestHandler):
         if path.startswith("/api/conversations"):
             self._conversations_get(path)
             return
+        if path == "/v1/models":
+            self._send(200, {"object": "list",
+                             "data": [{"id": "nexus", "object": "model", "created": 0,
+                                       "owned_by": "nexus"}]})
+            return
         if path == "/api/openapi.yaml":
             spec = ROOT / "docs" / "openapi.yaml"
             if not spec.is_file():
@@ -492,7 +554,7 @@ class Handler(BaseHTTPRequestHandler):
                     "/api/docs/delete", "/api/rag/reindex", "/api/users"):
             if not self._admin_guard(path):
                 return
-        elif path == "/api/chat":
+        elif path in ("/api/chat", "/v1/chat/completions"):
             if not _rate_bucket(self, "chat", 10):
                 self._error(429, "límite temporal de solicitudes excedido", extra={"Retry-After": "60"})
                 return
@@ -512,6 +574,8 @@ class Handler(BaseHTTPRequestHandler):
     def _route_post(self, path, req):
         if path == "/api/chat":
             self.chat(req)
+        elif path == "/v1/chat/completions":
+            self.openai_chat(req)
         elif path in ("/api/train", "/api/eval"):
             if path == "/api/train":
                 additional = req.get("additional_steps", 300)
@@ -617,19 +681,139 @@ class Handler(BaseHTTPRequestHandler):
             if agent is not None:
                 # No existe identidad de usuario autenticada: no compartir memoria
                 # ni trayectorias entre peticiones evita filtrar datos entre clientes.
-                import agent as AG
-                cfg = copy.deepcopy(agent.cfg)
-                cfg["agent"]["memory_db"] = ""
-                cfg["agent"]["trajectory_exemplars"] = 0
-                request_memory = AG.T.Memory(":memory:", identity=_identity(self))
-                agent = AG.Agent(cfg, agent.engine, index=agent.index, memory=request_memory,
-                                 identity=_identity(self))
+                agent, request_memory = _isolated_agent(self, agent)
             self._stream_chat(agent, q, clean_history, requested_k)
         finally:
             if request_memory is not None:
                 request_memory.c.close()
             _CHAT_SLOTS.release()
             METRICS.gauge("active_chats", max(0, METRICS.gauges.get("active_chats", 1) - 1))
+
+    # ---------- API compatible con OpenAI ----------
+    def _openai_error(self, code, message, kind="invalid_request_error"):
+        self._send(code, {"error": {"message": message, "type": kind, "code": kind}})
+
+    def openai_chat(self, req):
+        try:
+            q, history, model, stream = _openai_request(req)
+        except ValueError as exc:
+            return self._openai_error(400, str(exc))
+        try:
+            agent = boot()
+        except Exception as exc:
+            _LOG.exception("boot failed: %s", _safe_error(exc))
+            return self._openai_error(503, "no se pudo iniciar NEXUS", "service_unavailable")
+        if _STATE["engine"] and _STATE["engine"].kind == "api":
+            expected = os.environ.get("NEXUS_API_TOKEN", "")
+            if not expected:
+                return self._openai_error(503, "proveedor de pago sin NEXUS_API_TOKEN",
+                                          "service_unavailable")
+            if not hmac.compare_digest(self.headers.get("X-Nexus-Api-Token", ""), expected):
+                return self._openai_error(401, "token de API inválido", "authentication_error")
+        if agent is None:
+            return self._openai_error(503, "sin motor disponible: " + str(_STATE["err"]),
+                                      "service_unavailable")
+        if not _CHAT_SLOTS.acquire(blocking=False):
+            return self._openai_error(429, "servidor ocupado; intenta de nuevo", "rate_limit_error")
+        memory = None
+        METRICS.inc("nexus_openai_chats_total")
+        try:
+            agent, memory = _isolated_agent(self, agent)
+            if stream:
+                self._openai_stream(agent, q, history, model)
+            else:
+                self._openai_complete(agent, q, history, model)
+        except ConnectionError:
+            return
+        except Exception as exc:
+            _LOG.exception("error en la API compatible OpenAI")
+            METRICS.inc("nexus_chat_errors_total", error=type(exc).__name__)
+            try:
+                self._openai_error(500, _safe_error(exc), "server_error")
+            except OSError:
+                return
+        finally:
+            if memory is not None:
+                memory.c.close()
+            _CHAT_SLOTS.release()
+
+    def _openai_complete(self, agent, q, history, model):
+        result = agent.solve(q, history=history)
+        answer = result.get("answer") or ""
+        prompt_tokens = _estimate_tokens(q + "".join(item["content"] for item in history))
+        completion_tokens = _estimate_tokens(answer)
+        payload = {
+            "id": "chatcmpl-" + uuid.uuid4().hex[:24],
+            "object": "chat.completion",
+            "created": int(time.time()),
+            "model": model,
+            "choices": [{"index": 0, "message": {"role": "assistant", "content": answer},
+                         "finish_reason": "stop"}],
+            "usage": {"prompt_tokens": prompt_tokens, "completion_tokens": completion_tokens,
+                      "total_tokens": prompt_tokens + completion_tokens},
+        }
+        usage = getattr(_STATE["engine"], "last_usage", None)
+        if isinstance(usage, dict):
+            payload["usage"]["provider_tokens"] = {"in": usage.get("in", 0),
+                                                   "out": usage.get("out", 0)}
+        self._send(200, payload)
+
+    def _openai_stream(self, agent, q, history, model):
+        chunk_id = "chatcmpl-" + uuid.uuid4().hex[:24]
+        created = int(time.time())
+        self.send_response(200)
+        self.send_header("Content-Type", "text/event-stream; charset=utf-8")
+        self.send_header("Cache-Control", "no-cache, no-transform")
+        self.send_header("X-Accel-Buffering", "no")
+        self.send_header("Connection", "close")
+        self.close_connection = True
+        for key, value in _security_headers(self).items():
+            self.send_header(key, value)
+        self.end_headers()
+
+        def emit(delta, finish=None):
+            payload = {"id": chunk_id, "object": "chat.completion.chunk", "created": created,
+                       "model": model,
+                       "choices": [{"index": 0, "delta": delta, "finish_reason": finish}]}
+            try:
+                self.wfile.write(f"data: {json.dumps(payload, ensure_ascii=False)}\n\n".encode("utf-8"))
+                self.wfile.flush()
+            except OSError as exc:
+                raise ConnectionResetError("cliente desconectado") from exc
+
+        answer = ""
+        try:
+            emit({"role": "assistant", "content": ""})
+            result = agent.solve(q, history=history,
+                                 on_token=lambda text: emit({"content": text}))
+            answer = result.get("answer") or ""
+            emit({}, "stop")
+            self.wfile.write(b"data: [DONE]\n\n")
+            self.wfile.flush()
+        except (BrokenPipeError, ConnectionResetError):
+            return
+        except Exception as exc:
+            _LOG.exception("Error durante el streaming compatible OpenAI")
+            METRICS.inc("nexus_chat_errors_total", error=type(exc).__name__)
+            try:
+                error = {"error": {"message": _safe_error(exc), "type": "server_error"}}
+                self.wfile.write(("data: " + json.dumps(error, ensure_ascii=False) + "\n\n").encode())
+                self.wfile.flush()
+            except OSError:
+                return
+            return
+        usage = getattr(_STATE["engine"], "last_usage", None)
+        if isinstance(usage, dict):
+            METRICS.inc("nexus_model_tokens_total", usage.get("in", 0), direction="in")
+            METRICS.inc("nexus_model_tokens_total", usage.get("out", 0), direction="out")
+        store = _conversation_store()
+        if store is not None:
+            try:
+                conversation_id = uuid.uuid4().hex[:16]
+                store.add(_identity(self), conversation_id, "user", q)
+                store.add(_identity(self), conversation_id, "assistant", answer)
+            except (ValueError, OSError):
+                _LOG.warning("conversation_store_failed")
 
     def _stream_chat(self, agent, q, clean_history, requested_k):
         self.send_response(200)

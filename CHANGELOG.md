@@ -9,6 +9,9 @@ versionado semántico.
 
 - Servidor MCP por stdio (`nexus/src/mcp_server.py`, `./run.sh mcp`) con lista blanca
   y pruebas de protocolo y de ida y vuelta con el cliente propio.
+- API compatible con OpenAI: `GET /v1/models` y `POST /v1/chat/completions` con
+  streaming SSE (`chat.completion.chunk` + `data: [DONE]`) y errores con el formato
+  `{"error": {"message", "type", "code"}}`.
 - Servidor NEXUS: `/api/health`, `/api/ready`, `/api/metrics`, `/api/openapi.yaml`,
   `/api/docs` (listado, subida y borrado), `/api/rag/reindex`, `/api/memory` y
   `/api/memory/forget`, `/api/conversations` con exportación Markdown, `/api/users`

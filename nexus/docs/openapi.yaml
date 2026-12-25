@@ -25,7 +25,96 @@ tags:
   - name: memoria
   - name: administracion
   - name: historial
+  - name: openai
 paths:
+  /v1/models:
+    get:
+      tags: [openai]
+      summary: Lista de modelos (compatibilidad OpenAI)
+      security: [{ bearerAuth: [] }]
+      responses:
+        "200":
+          description: Modelos disponibles
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  object: { type: string, example: list }
+                  data:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        id: { type: string, example: nexus }
+                        object: { type: string, example: model }
+                        owned_by: { type: string, example: nexus }
+        "401": { description: Token inválido }
+  /v1/chat/completions:
+    post:
+      tags: [openai]
+      summary: Conversación con formato compatible OpenAI
+      description: |
+        Acepta `messages` con roles `system`, `user` y `assistant`. Con
+        `stream: true` responde `text/event-stream` con objetos
+        `chat.completion.chunk` y termina en `data: [DONE]`. Comparte el límite
+        temporal y los 4 turnos concurrentes de `/api/chat`.
+      security: [{ bearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [messages]
+              properties:
+                model: { type: string, maxLength: 64, example: nexus }
+                stream: { type: boolean, default: false }
+                messages:
+                  type: array
+                  minItems: 1
+                  maxItems: 32
+                  items:
+                    type: object
+                    required: [role, content]
+                    properties:
+                      role: { type: string, enum: [system, user, assistant] }
+                      content: { type: string, maxLength: 8000 }
+      responses:
+        "200":
+          description: Respuesta completa o flujo SSE con `chat.completion.chunk`
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  id: { type: string }
+                  object: { type: string, example: chat.completion }
+                  model: { type: string }
+                  choices:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        index: { type: integer }
+                        message:
+                          type: object
+                          properties:
+                            role: { type: string, example: assistant }
+                            content: { type: string }
+                        finish_reason: { type: string, example: stop }
+                  usage:
+                    type: object
+                    properties:
+                      prompt_tokens: { type: integer }
+                      completion_tokens: { type: integer }
+                      total_tokens: { type: integer }
+            text/event-stream:
+              schema: { type: string }
+        "400": { description: Cuerpo inválido }
+        "401": { description: Token inválido }
+        "429": { description: Límite temporal excedido }
+        "503": { description: Sin motor disponible }
   /api/health:
     get:
       tags: [salud]

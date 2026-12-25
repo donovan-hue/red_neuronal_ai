@@ -71,10 +71,10 @@ class WebContractTests(unittest.TestCase):
     def test_openapi_covers_every_route(self):
         spec = (ROOT / "nexus" / "docs" / "openapi.yaml").read_text(encoding="utf-8")
         source = (ROOT / "nexus" / "src" / "server.py").read_text(encoding="utf-8")
-        paths = set(re.findall(r'path == "(/api/[^"]*)"', source))
+        paths = set(re.findall(r'path == "(/(?:api|v1)/[^"]*)"', source))
         paths |= set(re.findall(r'path in \(([^)]*)\)', source) and [])
         for group in re.findall(r'path in \(([^)]*)\)', source):
-            paths |= set(re.findall(r'"(/api/[^"]*)"', group))
+            paths |= set(re.findall(r'"(/(?:api|v1)/[^"]*)"', group))
         dynamic = {"/api/download/": "/api/download/{name}", "/api/run/": "/api/run/{name}",
                    "/api/conversations/": "/api/conversations/{id}"}
         normalized = {dynamic.get(p, p) for p in paths}

@@ -81,6 +81,22 @@ docker compose up -d --build
 curl -fsS http://127.0.0.1:8080/api/health
 ```
 
+### API compatible con OpenAI
+
+```bash
+curl -s http://127.0.0.1:8080/v1/models
+curl -s http://127.0.0.1:8080/v1/chat/completions \
+  -H 'Content-Type: application/json' \
+  -d '{"model":"nexus","messages":[{"role":"user","content":"2+2"}]}'
+# streaming
+curl -N http://127.0.0.1:8080/v1/chat/completions \
+  -H 'Content-Type: application/json' \
+  -d '{"model":"nexus","stream":true,"messages":[{"role":"user","content":"hola"}]}'
+```
+
+Sin motor responde 503 con el formato `{"error": {"message", "type", "code"}}`.
+Comparte autenticación, límite temporal y los 4 turnos concurrentes de `/api/chat`.
+
 ### NEXUS como servidor MCP
 
 ```bash
