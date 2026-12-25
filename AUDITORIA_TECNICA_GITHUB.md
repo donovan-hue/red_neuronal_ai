@@ -4,6 +4,38 @@
 **Alcance principal:** rama GitHub `arena/dd61cae6-red-neuronal-ai`, commit `00d9c8b83c81a80b6a58da95e3e7e6722a451c7d`.
 **Alcance secundario:** árbol local del checkout; se reporta por separado y no se atribuye al commit remoto.
 
+## Estado actual (2026-12-25)
+
+El cuerpo de este informe es **histórico**: describe el commit `00d9c8b` y el árbol
+local de 2026-10-23. Desde entonces se corrigieron los hallazgos siguientes; la
+evidencia está en `tests/` y en `python checklist_local/server.py --run`.
+
+| # | Hallazgo | Estado | Evidencia |
+|---|---|---|---|
+| 1 | SSE devuelve tracebacks | corregido | `sse_error_exposure`, `tests/test_engine_security.py` |
+| 2 | Carga de checkpoints con pickle | corregido | `weights_only=True` en `nexus/src/model.py` |
+| 3 | Tokens estructurales inyectables | corregido | `neutralize()` en `nexus/src/engine.py`, pruebas de inyección |
+| 4 | Memoria SQLite sin aislar usuarios | corregido | `identity` en `tools.Memory`, `tests/test_storage_ingest.py` |
+| 5 | CLI sin token ni puerto configurable | corregido | `nexus/src/ask.py`, `tests/test_ask.py` |
+| 6 | Silogismos con etiqueta incorrecta | corregido | `synth.syllogism`, `tests/test_synth_corpus.py` |
+| 7 | `synth_share = 0` seguía mezclando | corregido | `tests/test_synth_corpus.py` |
+| 8 | Validación por párrafos, no por origen | corregido | `corpus.split_docs` reserva libros completos |
+| 9 | `eval.py --tasks ""` dividía entre cero | corregido | validación explícita en `eval.py` |
+| 10 | Verificador aceptaba cualquier `PASS` | corregido | `fullmatch` estricto en `agent.verify` |
+| 11 | Trayectorias sin pasos en el prompt | corregido | `_steps()` en `agent.solve` |
+| 12 | `cot`/`why` sin efecto en `render_train` | corregido | `synth.render_train`, pruebas |
+| 13 | Tokenizer BPE legado defectuoso | sigue | desconectado del camino actual; documentado |
+| 14 | Herramienta Python registrada pero inerte | corregido | descripción explícita “deshabilitada” |
+| 15 | Salud de la API clásica sin readiness | corregido | `/health` expone `model_ready` |
+| 16 | SSE no era streaming del proveedor | corregido | `engine.stream` + deltas, `tests/test_streaming.py` |
+| 17 | Sin enrutado por coste | parcial | enrutado por tarea y coste registrado; no elige por precio |
+| 18 | UI afirmaba transformer entrenado | corregido | motor y estado se muestran dinámicamente |
+| 19 | Infraestructura sin verificar en ejecución | parcial | Docker/systemd/Termux documentados; solo Termux real sigue pendiente |
+
+Las cifras de “resumen ejecutivo” (16/16, 72/73 del checklist) también son
+históricas. Hoy: `132` pruebas unittest, `nexus_single.py selftest` 84/84 y
+`checklist_local --run` 27 ok / 0 fallos / 1 bloqueado por falta de `torch`.
+
 ## Resumen ejecutivo
 
 El commit remoto tiene una suite pequeña que pasa, pero eso no acredita que NEXUS completo esté listo: en este entorno no estaban disponibles `torch` ni `tokenizers`, no había claves de proveedor y no se hicieron llamadas a APIs. La revisión sí encontró defectos reproducibles en la generación de datos y en varias rutas de código, además de riesgos condicionados al despliegue.

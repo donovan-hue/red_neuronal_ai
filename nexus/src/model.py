@@ -1,6 +1,11 @@
 """Transformer causal: RMSNorm + RoPE + SwiGLU + atencion con GQA y atado de embeddings."""
 from __future__ import annotations
-import math, torch, torch.nn as nn, torch.nn.functional as F
+
+import math
+
+import torch
+import torch.nn as nn
+import torch.nn.functional as F
 
 
 class RMSNorm(nn.Module):
@@ -132,7 +137,8 @@ class NexusLM(nn.Module):
         return sum(p.numel() for p in self.parameters())
 
 def load_model(ckpt, vocab, device="cpu"):
-    d = torch.load(ckpt, map_location=device, weights_only=False)
+    # weights_only=True impide deserializar objetos arbitrarios desde el checkpoint.
+    d = torch.load(ckpt, map_location=device, weights_only=True)
     if d.get("vocab") != vocab or d.get("cfg", {}).get("vocab") != vocab:
         raise ValueError("vocabulario del checkpoint no coincide con tokenizer.json")
     m = NexusLM(**d["cfg"]).to(device).eval()

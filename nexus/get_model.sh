@@ -77,7 +77,11 @@ for name, values in (("train.bin", train), ("val.bin", valid)):
 (root / "vocab.json").write_text(json.dumps({"vocab": vocab_size}), encoding="utf-8")
 manifest = {"train_tokens": len(train), "val_tokens": len(valid), "vocab": vocab_size,
             "source": "release " + __import__("os").environ["NEXUS_RELEASE_TAG"],
-            "source_train_sha256": hashlib.sha256(raw.read_bytes()).hexdigest()}
+            "source_train_sha256": hashlib.sha256(raw.read_bytes()).hexdigest(),
+            # El release publica train.bin, no un val.bin independiente: la cola
+            # reservada sale del mismo archivo y se documenta como tal.
+            "val_independent": False,
+            "val_source": "cola del train.bin publicado"}
 for name in ("train.bin", "val.bin", "vocab.json"):
     manifest[name + "_sha256"] = hashlib.sha256((root / name).read_bytes()).hexdigest()
 (root / "manifest.json").write_text(json.dumps(manifest, indent=2), encoding="utf-8")

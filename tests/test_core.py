@@ -1,4 +1,3 @@
-import json
 import os
 import sys
 import tempfile
@@ -11,12 +10,13 @@ import api
 from model import RedNeuronal
 
 sys.path.insert(0, str(ROOT / "nexus" / "src"))
-import nexus_single
 import tools
-from engine import APIEngine
 from agent import Agent
+from engine import APIEngine
 from rag import BM25
 from server import Handler, _safe_error
+
+import nexus_single
 
 
 class CalculatorTests(unittest.TestCase):
@@ -63,6 +63,12 @@ class ModelTests(unittest.TestCase):
             loaded = RedNeuronal.cargar(str(filename))
             self.assertTrue((before == loaded.forward(sample)).all())
 
+    def test_committed_checkpoint_matches_published_hash(self):
+        import hashlib
+        digest = hashlib.sha256((ROOT / "modelo.npz").read_bytes()).hexdigest()
+        expected = (ROOT / "modelo.npz.sha256").read_text(encoding="utf-8").split()[0]
+        self.assertEqual(digest, expected)
+
     def test_committed_checkpoint_is_loadable(self):
         model = RedNeuronal.cargar(str(ROOT / "modelo.npz"))
         values = model.forward([[0, 0], [0, 1], [1, 0], [1, 1]]).round().ravel().tolist()
@@ -79,9 +85,27 @@ class ApiTests(unittest.TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.json["entrada"], [0.0, 1.0])
 
+    def test_training_rejects_before_reading_body(self):
+        with patch.dict(os.environ, {"API_TRAIN_TOKEN": "secreto"}):
+            for body in ({}, {"X": [[0, 1]], "y": [1]}, {"X": "no-es-matriz"}):
+                with self.subTest(body=body):
+                    response = self.client.post("/entrenar", json=body)
+                    self.assertEqual(response.status_code, 401)
+                    self.assertNotIn("profundidad", response.get_json()["error"])
+            # Con token, una petición inválida llega a la validación (400), nunca a 401.
+            response = self.client.post("/entrenar", json={"X": [[0, 1]], "y": [1], "epochs": 0},
+                                        headers={"X-API-Train-Token": "secreto"})
+            self.assertEqual(response.status_code, 400)
+        with patch.dict(os.environ, {"API_TRAIN_TOKEN": ""}, clear=False):
+            response = self.client.post("/entrenar", json={})
+            self.assertEqual(response.status_code, 503)
+
     def test_invalid_training_requests_are_rejected(self):
-        missing = self.client.post("/entrenar", json={"X": [[0, 0]], "y": [0], "epochs": 0})
-        malformed = self.client.post("/entrenar", json={"X": [[0]], "y": [0]})
+        headers = {"X-API-Train-Token": "secreto"}
+        with patch.dict(os.environ, {"API_TRAIN_TOKEN": "secreto"}):
+            missing = self.client.post("/entrenar", json={"X": [[0, 0]], "y": [0], "epochs": 0},
+                                       headers=headers)
+            malformed = self.client.post("/entrenar", json={"X": [[0]], "y": [0]}, headers=headers)
         self.assertEqual(missing.status_code, 400)
         self.assertEqual(malformed.status_code, 400)
 
@@ -175,6 +199,16 @@ class SingleFileTests(unittest.TestCase):
     def test_natural_language_numeric_answer(self):
         self.assertEqual(nexus_single.calc_nl("Halla el mcm de 84 y 126"), "252")
 
+    def test_demo_script_has_no_invalid_python_escapes(self):
+        # El JS va dentro de una cadena de Python: sin \d ni \b, para que
+        # Python 3.12+ no emita SyntaxWarning y el navegador reciba el regex real.
+        script = nexus_single.HTML.split("<script>", 1)[1].split("</script>", 1)[0]
+        self.assertNotIn("\\d", script)
+        self.assertNotIn("\\b", script)
+        self.assertIn("/[0-9]+/g", script)
+        self.assertIn("q.includes('mcm')", script)
+        self.assertIn("q.includes('mcd')", script)
+
     def test_generated_html_renders_messages_as_text_and_stays_local(self):
         self.assertIn("bubble.textContent=text", nexus_single.HTML)
         self.assertIn("addMessage('user',value)", nexus_single.HTML)
@@ -182,9 +216,14 @@ class SingleFileTests(unittest.TestCase):
         self.assertNotIn("XMLHttpRequest", nexus_single.HTML)
         self.assertNotIn("WebSocket", nexus_single.HTML)
         static_demo = (ROOT / "nexus" / "web" / "avatar-demo.html").read_text(encoding="utf-8")
-        expected_demo = nexus_single.HTML.replace(nexus_single._avatar_uri, "/nexus-avatar.svg")
-        self.assertEqual(static_demo, expected_demo)
+        # La demo del servidor es una conversación real contra /api/chat, sin script en línea.
+        self.assertIn("/avatar-demo.js", static_demo)
+        self.assertIn("/avatar-demo.css", static_demo)
+        self.assertNotIn("<script>", static_demo)
         self.assertIn("nexus-avatar.svg", static_demo)
+        demo_js = (ROOT / "nexus" / "web" / "avatar-demo.js").read_text(encoding="utf-8")
+        self.assertIn("'/api/chat'", demo_js)
+        self.assertIn("AbortController", demo_js)
 
 
 if __name__ == "__main__":

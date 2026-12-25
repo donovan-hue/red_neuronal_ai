@@ -1,6 +1,16 @@
 """Herramientas del agente. Cada una es pura, acotada y devuelve texto plano."""
 from __future__ import annotations
-import ast, datetime as dt, json, math, os, re, sqlite3, sys, threading, time
+
+import ast
+import datetime as dt
+import json
+import math
+import os
+import re
+import sqlite3
+import sys
+import threading
+import time
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, "src"))
@@ -13,15 +23,16 @@ def _safe_eval(node):
     if isinstance(node, ast.Constant) and isinstance(node.value, (int, float)):
         return node.value
     if isinstance(node, ast.BinOp) and type(node.op) in _BIN:
-        l, r = _safe_eval(node.left), _safe_eval(node.right)
-        if isinstance(node.op, ast.Pow) and (abs(r) > 64 or abs(l) > 1e6):
+        left, right = _safe_eval(node.left), _safe_eval(node.right)
+        if isinstance(node.op, ast.Pow) and (abs(right) > 64 or abs(left) > 1e6):
             raise ValueError("exponente demasiado grande")
-        if isinstance(node.op, ast.Div) and r == 0: raise ZeroDivisionError
-        if isinstance(node.op, ast.FloorDiv) and r == 0: raise ZeroDivisionError
-        if isinstance(node.op, ast.Mod) and r == 0: raise ZeroDivisionError
-        value = {"Add": lambda: l + r, "Sub": lambda: l - r, "Mult": lambda: l * r,
-                 "Div": lambda: l / r, "FloorDiv": lambda: l // r, "Mod": lambda: l % r,
-                 "Pow": lambda: l ** r}[type(node.op).__name__]()
+        if isinstance(node.op, ast.Div) and right == 0: raise ZeroDivisionError
+        if isinstance(node.op, ast.FloorDiv) and right == 0: raise ZeroDivisionError
+        if isinstance(node.op, ast.Mod) and right == 0: raise ZeroDivisionError
+        value = {"Add": lambda: left + right, "Sub": lambda: left - right,
+                 "Mult": lambda: left * right, "Div": lambda: left / right,
+                 "FloorDiv": lambda: left // right, "Mod": lambda: left % right,
+                 "Pow": lambda: left ** right}[type(node.op).__name__]()
         if isinstance(value, int) and value.bit_length() > 256:
             raise ValueError("resultado fuera de rango")
         if isinstance(value, float) and (not math.isfinite(value) or abs(value) > 1e100):
@@ -160,59 +171,140 @@ def kb_search(query, index=None, k=None, _cfg=None):
     return "\n\n".join(f"[{h['score']:.2f}] ({h['src']}) {h['text'][:700]}" for h in hits)
 
 class Memory:
-    """Memoria persistente: hechos declarados + trayectorias resueltas (ejemplares)."""
-    def __init__(self, path):
+    """Memoria persistente aislada por identidad.
+
+    - ``identity`` separa hechos y trayectorias entre usuarios del mismo archivo.
+    - ``ttl_days`` caduca hechos automáticamente.
+    - ``max_facts`` limita el crecimiento por identidad (descarta los más antiguos).
+    """
+    def __init__(self, path, identity="local", max_facts=1000, ttl_days=None):
         parent = os.path.dirname(path)
         if parent:
             os.makedirs(parent, exist_ok=True)
+        self.identity = str(identity or "local")[:64]
+        self.max_facts = max(1, int(max_facts or 1000))
+        self.ttl_days = ttl_days
         self.c = sqlite3.connect(path, check_same_thread=False)
+        self.c.execute("PRAGMA foreign_keys=ON")
         self.lock = threading.RLock()
         self.c.executescript("""
-          CREATE TABLE IF NOT EXISTS facts(id INTEGER PRIMARY KEY, k TEXT, v TEXT, t REAL);
+          CREATE TABLE IF NOT EXISTS facts(id INTEGER PRIMARY KEY, k TEXT, v TEXT, t REAL,
+                                           identity TEXT, expires_at REAL);
           CREATE TABLE IF NOT EXISTS traces(id INTEGER PRIMARY KEY, q TEXT, a TEXT, ok INTEGER,
-                                            steps TEXT, t REAL);
+                                            steps TEXT, t REAL, identity TEXT);
         """)
+        self._migrate()
         self.c.commit()
+        self.prune()
+
+    def _migrate(self):
+        for table, column, decl in (("facts", "identity", "TEXT"), ("facts", "expires_at", "REAL"),
+                                    ("traces", "identity", "TEXT")):
+            existing = {row[1] for row in self.c.execute(f"PRAGMA table_info({table})")}
+            if column not in existing:
+                self.c.execute(f"ALTER TABLE {table} ADD COLUMN {column} {decl}")
+        self.c.execute("UPDATE facts SET identity='local' WHERE identity IS NULL")
+        self.c.execute("UPDATE traces SET identity='local' WHERE identity IS NULL")
+        self.c.execute("CREATE INDEX IF NOT EXISTS facts_identity ON facts(identity, id)")
+        self.c.execute("CREATE INDEX IF NOT EXISTS traces_identity ON traces(identity, id)")
+
+    def _expiry(self):
+        if not self.ttl_days:
+            return None
+        return time.time() + float(self.ttl_days) * 86400
+
+    def prune(self):
+        now = time.time()
+        with self.lock:
+            self.c.execute("DELETE FROM facts WHERE expires_at IS NOT NULL AND expires_at <= ?", (now,))
+            # El límite es por identidad: no se descartan hechos de otros usuarios.
+            self.c.execute(
+                "DELETE FROM facts WHERE identity=? AND id NOT IN "
+                "(SELECT id FROM facts WHERE identity=? ORDER BY id DESC LIMIT ?)",
+                (self.identity, self.identity, self.max_facts))
+            self.c.execute("DELETE FROM traces WHERE id NOT IN (SELECT id FROM traces ORDER BY id DESC LIMIT 2000)")
+            self.c.commit()
+
     def remember(self, k, v, _cfg=None):
         with self.lock:
-            self.c.execute("INSERT INTO facts(k,v,t) VALUES(?,?,?)", (str(k), str(v), time.time()))
+            self.c.execute("INSERT INTO facts(k,v,t,identity,expires_at) VALUES(?,?,?,?,?)",
+                           (str(k)[:200], str(v)[:4000], time.time(), self.identity, self._expiry()))
             self.c.commit()
+            self.prune()
         return "hecho guardado"
+
     def recall(self, q, n=5, _cfg=None):
-        # La tabla de hechos no tiene embeddings; filtra lexicalmente para no mezclar hechos ajenos.
+        # La tabla de hechos no tiene embeddings; filtra lexicalmente y por identidad.
         terms = {x.lower() for x in re.findall(r"[\wáéíóúñ]+", str(q or "")) if len(x) > 2}
+        now = time.time()
         with self.lock:
-            rows = self.c.execute("SELECT k,v FROM facts ORDER BY id DESC LIMIT 500").fetchall()
+            rows = self.c.execute(
+                "SELECT k,v FROM facts WHERE identity=? AND (expires_at IS NULL OR expires_at > ?) "
+                "ORDER BY id DESC LIMIT 500", (self.identity, now)).fetchall()
         if terms:
             rows = [(k, v) for k, v in rows if terms & {x.lower() for x in re.findall(r"[\wáéíóúñ]+", f"{k} {v}")}]
         return "\n".join(f"- {k}: {v}" for k, v in rows[:n]) or "(sin hechos coincidentes)"
+
+    def forget(self, key=None):
+        """Borra un hecho por clave o toda la memoria de esta identidad."""
+        with self.lock:
+            if key is None:
+                cur = self.c.execute("DELETE FROM facts WHERE identity=?", (self.identity,))
+            else:
+                cur = self.c.execute("DELETE FROM facts WHERE identity=? AND k=?", (self.identity, str(key)[:200]))
+            self.c.commit()
+            return cur.rowcount
+
+    def facts(self, limit=100):
+        with self.lock:
+            rows = self.c.execute(
+                "SELECT k, v, t, expires_at FROM facts WHERE identity=? ORDER BY id DESC LIMIT ?",
+                (self.identity, int(limit))).fetchall()
+        return [{"key": k, "value": v, "created_at": t, "expires_at": e} for k, v, t, e in rows]
+
     def log_trace(self, q, a, ok, steps):
         with self.lock:
-            self.c.execute("INSERT INTO traces(q,a,ok,steps,t) VALUES(?,?,?,?,?)",
-                           (q, a, int(bool(ok)), json.dumps(steps, ensure_ascii=False)[:4000], time.time()))
+            self.c.execute("INSERT INTO traces(q,a,ok,steps,t,identity) VALUES(?,?,?,?,?,?)",
+                           (q, a, int(bool(ok)), json.dumps(steps, ensure_ascii=False)[:4000],
+                            time.time(), self.identity))
             self.c.commit()
+
     def good_traces(self, q, n=2):
         """Recupera trayectorias correctas pareadas lexicalmente (autoaprendizaje)."""
         from rag import tokenize
         qw = set(tokenize(q))
         with self.lock:
-            rows = self.c.execute("SELECT q,a,steps FROM traces WHERE ok=1 ORDER BY id DESC LIMIT 400").fetchall()
+            rows = self.c.execute(
+                "SELECT q,a,steps FROM traces WHERE ok=1 AND identity=? ORDER BY id DESC LIMIT 400",
+                (self.identity,)).fetchall()
         sc = []
         for rq, ra, rs in rows:
             rw = set(tokenize(rq))
             j = len(qw & rw) / max(1, len(qw | rw))
-            if j > 0: sc.append((j, rq, ra, rs))
+            if j > 0:
+                sc.append((j, rq, ra, rs))
         sc.sort(reverse=True)
         return sc[:n]
 
-def build_registry(cfg, index=None, memory=None):
+    def close(self):
+        with self.lock:
+            self.c.close()
+
+
+def _safe_tool_error(name, exc):
+    """Devuelve un error de herramienta sin rutas absolutas ni detalles internos."""
+    detail = re.sub(r"(/[\w.\-]+){2,}", "<ruta>", str(exc))[:200]
+    return f"[error en {name}: {type(exc).__name__}: {detail}]"
+
+
+def build_registry(cfg, index=None, memory=None, allow=None):
     reg = {
         "calc": {"fn": lambda expr=None, **kw: calc(expr, cfg),
                  "args": {"expr": "expresion aritmetica exacta, ej: (12+7)*3"},
                  "desc": "Calculadora exacta. Usarla SIEMPRE que haya numeros: nunca calcules de memoria."},
         "python": {"fn": lambda code=None, **kw: python_exec(code, cfg),
                    "args": {"code": "codigo python valido que imprime el resultado"},
-                   "desc": "Interprete Python aislado para calculos complejos, secuencias o verificacion."},
+                   "desc": "Ejecucion de Python DESHABILITADA: requiere un sandbox externo."},
         "search": {"fn": lambda query=None, k=None, **kw: kb_search(query, index, k, cfg),
                    "args": {"query": "palabras clave de busqueda", "k": "cuantos fragmentos (opcional)"},
                    "desc": "Busqueda lexical sobre los libros y documentos indexados en el workspace."},
@@ -224,6 +316,12 @@ def build_registry(cfg, index=None, memory=None):
                    "desc": "Recupera hechos guardados por el usuario o el sistema."},
         "now": {"fn": lambda **kw: now(), "args": {}, "desc": "Fecha y hora actuales del sistema."},
     }
+    if allow:
+        unknown = sorted(set(allow) - set(reg))
+        if unknown:
+            raise ValueError(f"herramientas desconocidas en agent.tools: {unknown}")
+        allowed = set(allow)
+        reg = {name: spec for name, spec in reg.items() if name in allowed}
     return reg
 
 def call_tool(registry, name, args):
@@ -231,8 +329,8 @@ def call_tool(registry, name, args):
         return f"[herramienta desconocida: {name}]"
     try:
         return str(registry[name]["fn"](**(args or {})))[:3000]
-    except Exception as e:
-        return f"[error en {name}: {type(e).__name__}: {e}]"
+    except Exception as exc:
+        return _safe_tool_error(name, exc)
 
 def spec_text(registry):
     return "\n".join(f"- {n}: {d['desc']}  args={json.dumps(d['args'], ensure_ascii=False)}"

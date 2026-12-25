@@ -1,0 +1,24 @@
+name: Nocturno
+
+on:
+  schedule:
+    - cron: "23 5 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  modelo:
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python -m pip install -r nexus/requirements.txt
+      - name: Tokenizer y modelo
+        run: python -m unittest tests.test_limits_tokens tests.test_synth_corpus -v
+      - name: Banco del motor
+        run: python nexus/scripts/bench.py --json

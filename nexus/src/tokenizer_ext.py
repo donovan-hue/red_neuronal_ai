@@ -1,5 +1,4 @@
 """Envoltura del BPE entrenado, con ids de control y truncado por documento."""
-import json, os
 
 SPECIALS = ["<|system|>", "<|user|>", "<|assistant|>", "<|end|>", "<|pad|>", "<|eos|>"]
 

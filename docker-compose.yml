@@ -1,0 +1,36 @@
+services:
+  nexus:
+    build: .
+    image: nexus:local
+    ports:
+      # Solo accesible desde este equipo; para publicarlo usa un proxy con TLS.
+      - "127.0.0.1:8080:8080"
+    environment:
+      # Define estos valores en un .env local; nunca los publiques.
+      NEXUS_ADMIN_TOKEN: "${NEXUS_ADMIN_TOKEN:-}"
+      NEXUS_API_TOKEN: "${NEXUS_API_TOKEN:-}"
+      NEXUS_HOST: "0.0.0.0"
+      NEXUS_ALLOW_PUBLIC: "1"
+      NEXUS_MEMORY_DB: "/app/state/memory.sqlite"
+      NEXUS_CONVERSATION_DB: "/app/state/conversations.sqlite"
+    volumes:
+      - nexus-state:/app/state
+      - nexus-docs:/app/nexus/docs/uploads
+      - ./nexus/models:/app/nexus/models:ro
+    tmpfs:
+      - /tmp
+      - /app/nexus/runs
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8080/api/health"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+
+volumes:
+  nexus-state:
+  nexus-docs:

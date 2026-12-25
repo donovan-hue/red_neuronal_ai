@@ -3,6 +3,33 @@
 **Repositorio auditado:** GitHub, `arena/dd61cae6-red-neuronal-ai`, commit `00d9c8b83c81a80b6a58da95e3e7e6722a451c7d`.
 **Propósito de este reporte:** identificar funciones, opciones y secciones descritas que están incompletas, se comportan distinto o son sólo propuestas. No es una lista de mejoras hipotéticas. Los hallazgos son estáticos salvo donde indico una reproducción.
 
+## Estado actual (2026-12-25)
+
+El cuerpo de este reporte es **histórico** (commit `00d9c8b`). Estado de cada
+discrepancia tras la revisión actual:
+
+| Ítem | Estado | Evidencia |
+|---|---|---|
+| 1.1 `tools+router` con proveedor API | parcial | el motor API no da log-probabilidades; se documenta en `docs/ARCHITECTURE.md` |
+| 1.2 Enrutado por coste | parcial | enrutado por tarea implementado; selección por precio no existe |
+| 1.3 Python “aislado” | corregido | descripción dice deshabilitada |
+| 1.4 UI afirma transformer | corregido | motor y estado dinámicos |
+| 1.5 `ask.py` sin token/puerto | corregido | `--token`, `--url`, `PORT`, `tests/test_ask.py` |
+| 1.6 Trayectorias solo Q→A | corregido | pasos incluidos en el prompt |
+| 1.7 `render_train` ignora `cot`/`why` | corregido | `tests/test_synth_corpus.py` |
+| 1.8 Bienvenida/health clásico | corregido | `/health` con `model_ready` |
+| 1.9 Validación no garantizada por documento | corregido en corpus propio; el release sigue marcando `val_independent: false` |
+| 1.10 `get_model.sh` sin hashes por versión | parcial | verifica el hash del asset descargado; no hay tabla por versión |
+| 1.11 `stream` no era streaming | corregido | `engine.stream` + `tests/test_streaming.py` |
+| 2.1 `build_chat` stub | corregido | `render_prompt`/`build_chat` con prefijo de roles y pruebas |
+| 2.2 Tokenizer BPE legado | sigue | fuera del camino activo, documentado |
+| 2.3–2.5 Silogismos, `synth_share`, `--tasks` | corregido | `tests/test_synth_corpus.py`, `eval.py` |
+| 2.6 Verificación acotada | corregido | `PASS` explícito, guard limitado a `calc` |
+| 2.7 `/api/status` sin tarea activa | corregido | `/api/status` y `/api/tasks` con estado persistente |
+| 2.8 Trazas parciales | parcial | se guardan pasos y estado verificado; no es un registro exhaustivo |
+| 2.9 “Coincidencia exacta” | corregido | documentado como normalizada en `docs/RESULTS.md` |
+| 2.10 Tercer ejecutable no descrito | corregido | `nexus_single.py` descrito en README |
+
 ## Resumen directo
 
 Hay varias descripciones que sí están respaldadas, pero también hay discrepancias concretas entre texto y comportamiento: `tools+router` no enruta con un proveedor API; la frase del roadmap sobre enrutado por coste no corresponde a `make_engine`; la descripción de la herramienta Python promete un intérprete aislado aunque la función siempre responde “deshabilitada”; y la interfaz afirma que hay un transformer entrenado aunque el motor puede ser una API.

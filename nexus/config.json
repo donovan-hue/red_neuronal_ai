@@ -1,25 +1,49 @@
 {
   "_comment": "Configuración funcional principal. Los límites de seguridad y ciertas rutas también se validan en código.",
   "provider": "auto",
-  "_provider_help": "auto = usa API frontier si hay clave en entorno, si no, motor local entrenado aqui. Forzar: local | openai | anthropic | gemini",
+  "_provider_help": "auto = servidor local (llama.cpp) si responde; si no, la API con clave; si no, el motor local entrenado aquí. Forzar: local | local_llm | openai | anthropic | gemini",
   "providers": {
     "openai": {
       "base_url": "https://api.openai.com/v1",
       "model": "gpt-4o-mini",
       "key_env": "OPENAI_API_KEY",
-      "kind": "openai"
+      "kind": "openai",
+      "cost_per_1k": {
+        "in": 0.00015,
+        "out": 0.0006
+      }
     },
     "anthropic": {
       "base_url": "https://api.anthropic.com/v1",
       "model": "claude-sonnet-4-0",
       "key_env": "ANTHROPIC_API_KEY",
-      "kind": "anthropic"
+      "kind": "anthropic",
+      "cost_per_1k": {
+        "in": 0.003,
+        "out": 0.015
+      }
     },
     "gemini": {
       "base_url": "https://generativelanguage.googleapis.com/v1beta",
       "model": "gemini-2.0-flash",
       "key_env": "GEMINI_API_KEY",
-      "kind": "gemini"
+      "kind": "gemini",
+      "cost_per_1k": {
+        "in": 0.0001,
+        "out": 0.0004
+      }
+    },
+    "local_llm": {
+      "base_url": "http://127.0.0.1:8081/v1",
+      "model": "local",
+      "key_env": "NEXUS_LOCAL_KEY",
+      "kind": "openai",
+      "key_optional": true,
+      "local": true,
+      "cost_per_1k": {
+        "in": 0,
+        "out": 0
+      }
     }
   },
   "model": {
@@ -49,7 +73,9 @@
     "log_every": 25,
     "threads": 2,
     "log_file": "runs/train.jsonl",
-    "ckpt": "models/nexus-1.pt"
+    "ckpt": "models/nexus-1.pt",
+    "save_every": 150,
+    "best_ckpt": "models/best.pt"
   },
   "data": {
     "dir": "data",
@@ -57,7 +83,9 @@
     "min_doc_chars": 600,
     "synth_share": 0.18,
     "synth_samples": 26000,
-    "seed": 20261021
+    "seed": 20261021,
+    "val_books": 1,
+    "val_ratio": 0.02
   },
   "agent": {
     "max_steps": 6,
@@ -70,13 +98,24 @@
     "memory_db": "models/memory.sqlite",
     "trajectory_exemplars": 2,
     "guard": true,
-    "compact_prompt": "auto"
+    "compact_prompt": "auto",
+    "max_seconds": 120,
+    "max_facts": 1000,
+    "memory_ttl_days": null,
+    "tools": [
+      "calc",
+      "search",
+      "remember",
+      "recall",
+      "now"
+    ]
   },
   "rag": {
     "chunk_chars": 900,
     "overlap": 120,
     "top_k": 4,
-    "index": "models/rag_index.json.gz"
+    "index": "models/rag_index.json.gz",
+    "mode": "hybrid"
   },
   "eval": {
     "suite": "nexus-bench-v1",
@@ -85,6 +124,21 @@
   },
   "server": {
     "host": "127.0.0.1",
-    "port": 8080
+    "port": 8080,
+    "static_gzip": true,
+    "chat_slots": 4
+  },
+  "routing": {
+    "mode": "single",
+    "default": "local",
+    "tasks": {
+      "calcular": "local",
+      "buscar": "local"
+    }
+  },
+  "mcp": {
+    "enabled": false,
+    "_help": "Ejemplo para KRONOS MCP local: command + args + allow_tools. Deshabilitado por defecto.",
+    "servers": {}
   }
 }

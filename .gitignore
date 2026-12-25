@@ -2,7 +2,34 @@ __pycache__/
 *.py[cod]
 .venv/
 .pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.coverage
+.coverage.*
+coverage.xml
+htmlcov/
+
+# Estado local de NEXUS
 .nexus_memory.sqlite
+.nexus_memory.sqlite-*
+.nexus_conversations.sqlite
+.nexus_conversations.sqlite-*
+.nexus_audit.log
+.nexus_audit.log.*
+nexus/runs/
+nexus/docs/uploads/
+nexus/models/*.pt
+nexus/models/*.safetensors
+nexus/models/memory.sqlite
 checklist_local/progress.json
-*.sqlite-shm
-*.sqlite-wal
+
+# Copias de seguridad y datos descargados
+backups/
+.env
+*.log
+data/
+nexus/data/
+!data/.gitkeep
+# Modelo pequeño entrenado en el dispositivo
+nexus/models/mini.npz
+nexus/models/mini.json

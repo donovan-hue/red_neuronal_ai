@@ -1,0 +1,16 @@
+.git
+.venv
+__pycache__
+*.py[cod]
+.ruff_cache
+.pytest_cache
+.coverage
+coverage.xml
+backups
+runs/*
+!runs/.gitkeep
+nexus/docs/uploads/*
+nexus/models/*
+!nexus/models/manifest.json
+tests
+checklist_local/progress.json
