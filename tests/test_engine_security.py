@@ -133,3 +133,25 @@ class RouterTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+class ProviderErrorTests(unittest.TestCase):
+    def test_provider_auth_errors_are_explained_without_leaking(self):
+        import httpx
+        sys.path.insert(0, str(ROOT / "nexus" / "src"))
+        import server
+        request = httpx.Request("POST", "https://example.invalid/v1/chat/completions")
+        for status, expected in ((401, "credencial"), (403, "credencial"), (429, "límite"), (500, "fallando")):
+            with self.subTest(status=status):
+                response = httpx.Response(status, request=request)
+                error = server._safe_error(httpx.HTTPStatusError("x", request=request, response=response))
+                self.assertIn(expected, error)
+                self.assertNotIn("example.invalid", error)
+                self.assertNotIn("Bearer", error)
+
+    def test_plain_error_stays_generic(self):
+        sys.path.insert(0, str(ROOT / "nexus" / "src"))
+        import server
+        message = server._safe_error(ValueError("detalle interno"))
+        self.assertIn("error interno", message)
+        self.assertNotIn("detalle interno", message)
+

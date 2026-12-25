@@ -113,6 +113,13 @@ def _openai_request(req):
 
 def _safe_error(exc):
     """No expone mensajes de proveedores que podrían incluir URLs o credenciales."""
+    status = getattr(getattr(exc, "response", None), "status_code", None)
+    if status in (401, 403):
+        return "el proveedor rechazó la credencial; revisa la API key configurada"
+    if status == 429:
+        return "el proveedor alcanzó su límite de peticiones; espera o cambia de clave"
+    if status and 500 <= int(status) < 600:
+        return "el proveedor está fallando; inténtalo más tarde"
     return f"{type(exc).__name__}: error interno; revisa el log local"
 
 
