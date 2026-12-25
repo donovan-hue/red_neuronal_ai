@@ -100,7 +100,21 @@ if [ "$QUICK" = "0" ]; then
     skp "servidor: falta curl o el intérprete"
   fi
 
-  echo "== 7. cliente MCP KRONOS (opcional) =="
+  echo "== 7. servidor MCP propio =="
+  if [ -x "$PY" ] && [ -f nexus/src/mcp_server.py ]; then
+    mout=$(printf '%s\n%s\n' '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}' \
+      '{"jsonrpc":"2.0","id":2,"method":"tools/list"}' |
+      "$PY" nexus/src/mcp_server.py --allow calc 2>/dev/null)
+    if printf '%s' "$mout" | grep -q '"nexus"' && printf '%s' "$mout" | grep -q '"calc"'; then
+      pass "servidor MCP propio: initialize + tools/list"
+    else
+      bad "servidor MCP propio no respondió"
+    fi
+  else
+    skp "servidor MCP propio no disponible"
+  fi
+
+  echo "== 8. cliente MCP KRONOS (opcional) =="
   kmcp="$HOME/PROYECTOS/KRONOS/kronos-mcp"
   if [ -f "$kmcp/dist/index.js" ] && command -v node >/dev/null 2>&1 && [ -x "$PY" ]; then
     if "$PY" - "$kmcp" >"$LOGDIR/verify-mcp.log" 2>&1 <<'PYEOF'

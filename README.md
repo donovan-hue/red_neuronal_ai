@@ -81,6 +81,21 @@ docker compose up -d --build
 curl -fsS http://127.0.0.1:8080/api/health
 ```
 
+### NEXUS como servidor MCP
+
+```bash
+./run.sh mcp --allow calc,now          # expone solo esas herramientas
+./run.sh mcp                           # expone las de `agent.tools` de la config
+```
+
+Habla JSON-RPC 2.0 por `stdio`, sin abrir puertos. Ejemplo de cliente (Claude
+Desktop u otro agente):
+
+```json
+{"mcpServers": {"nexus": {"command": "python3",
+  "args": ["/ruta/nexus/src/mcp_server.py", "--allow", "calc,now"]}}}
+```
+
 ### Simulación local con avatar
 
 Desde la raíz del repositorio:

@@ -77,6 +77,8 @@ Evidencia por bloque: `tests/`, `checklist_local/server.py --run`,
       todos los clientes al apagar.
 - [x] Pruebas de desconexión, permisos, entradas inválidas y salidas maliciosas con
       un servidor MCP falso (`tests/fixtures/mcp_echo.py`).
+- [x] NEXUS como servidor MCP por stdio (`nexus/src/mcp_server.py`,
+      `./run.sh mcp`, pruebas de protocolo y de ida y vuelta por stdio).
 - [x] Conexión completa en Termux con el KRONOS MCP real: handshake, 184
       herramientas, `allow_tools` deja solo la autorizada, bloqueo de las demás y
       registro `mcp_kronos_*` con descripción `[MCP no confiable]`. Las llamadas al

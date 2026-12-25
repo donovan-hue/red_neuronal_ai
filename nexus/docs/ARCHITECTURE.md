@@ -23,6 +23,8 @@ Lo pendiente y lo no verificado está en `docs/ROADMAP.md`.
   texto, HTML y PDF (si `pypdf` está instalado).
 - `src/store.py`: auditoría con rotación, conversaciones opcionales y métricas.
 - `src/mcp.py`: cliente MCP por stdio con lista blanca de herramientas.
+- `src/mcp_server.py`: servidor MCP por stdio que expone las herramientas de
+  NEXUS (`initialize`, `tools/list`, `tools/call`) con lista blanca opcional.
 - `src/config.py`: validación estricta al arrancar y anulaciones por entorno.
 - `src/server.py`: API basada en `http.server`, SSE, tareas, límites y seguridad.
 - `web/`: UI sin inline (`index.html`, `app.js`, `style.css`) y demo del avatar

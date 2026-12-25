@@ -7,6 +7,8 @@ versionado semántico.
 
 ### Añadido
 
+- Servidor MCP por stdio (`nexus/src/mcp_server.py`, `./run.sh mcp`) con lista blanca
+  y pruebas de protocolo y de ida y vuelta con el cliente propio.
 - Servidor NEXUS: `/api/health`, `/api/ready`, `/api/metrics`, `/api/openapi.yaml`,
   `/api/docs` (listado, subida y borrado), `/api/rag/reindex`, `/api/memory` y
   `/api/memory/forget`, `/api/conversations` con exportación Markdown, `/api/users`

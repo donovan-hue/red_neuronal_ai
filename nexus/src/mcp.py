@@ -181,6 +181,12 @@ class MCPClient:
                 proc.kill()
             except Exception:
                 pass
+        for stream in (proc.stdout, proc.stderr):
+            try:
+                if stream is not None:
+                    stream.close()
+            except (OSError, ValueError):
+                pass
 
 
 def _extract_text(result):
