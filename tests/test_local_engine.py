@@ -155,6 +155,20 @@ class LocalModelTests(unittest.TestCase):
         self.assertEqual(server.clean_local_answer("recall"), "")
         self.assertEqual(server.clean_local_answer("Hola\nrecall\n¿Cómo estás?"), "Hola\n¿Cómo estás?")
 
+    def test_prompt_demands_the_actual_task_and_no_repetition(self):
+        import server
+        prompt = server.LOCAL_SYSTEM_PROMPT
+        self.assertIn("Tu nombre es Sábado", prompt)
+        self.assertIn("guion", prompt)
+        self.assertIn("No repitas", prompt)
+        self.assertNotIn("Eres Sábado", prompt)
+
+    def test_loop_detection_stops_repeated_blocks(self):
+        block = "El genio de la ciencia ficción: el futuro del universo. "
+        text = block * 4
+        self.assertTrue(engine.LocalHTTPEngine.looped(text))
+        self.assertFalse(engine.LocalHTTPEngine.looped("Una respuesta corta y distinta."))
+
     def test_agent_prompt_uses_sabado_name(self):
         import agent
         self.assertIn("Sábado", agent.SYS_TMPL)

@@ -213,9 +213,18 @@ class LocalHTTPEngine:
     @staticmethod
     def _payload(prompt, max_new, temperature, stream):
         return {"prompt": prompt, "n_predict": int(max_new),
-                "temperature": float(temperature), "top_p": 0.9,
-                "repeat_penalty": 1.1, "stream": bool(stream),
+                "temperature": float(temperature), "top_p": 0.9, "top_k": 40,
+                "repeat_penalty": 1.2, "repeat_last_n": 256,
+                "stream": bool(stream),
                 "stop": ["<|im_end|>", "<|im_start|>", "<|endoftext|>"]}
+
+    @staticmethod
+    def looped(text, window=48, repeats=3):
+        """Detecta al modelo repitiendo el mismo bloque (típico de modelos chicos)."""
+        if len(text) < window * repeats:
+            return False
+        tail = text[-window:]
+        return text.count(tail) >= repeats
 
     def _check(self, response):
         code = int(getattr(response, "status_code", 200) or 200)
@@ -238,8 +247,13 @@ class LocalHTTPEngine:
         data = response.json()
         text = (data.get("content") or "").strip()
         tokens = data.get("usage") or {}
-        self.last_usage = {"in": int(tokens.get("prompt_tokens") or 0),
-                           "out": int(tokens.get("completion_tokens") or 0)}
+        timings = data.get("timings") or {}
+        self.last_usage = {
+            "in": int(tokens.get("prompt_tokens") or timings.get("prompt_n") or 0),
+            "out": int(tokens.get("completion_tokens") or timings.get("predicted_n") or 0)}
+        if self.looped(text):
+            half = len(text) // 2
+            text = text[:half].strip()
         return text
 
     def stream(self, prompt, **kw):
@@ -248,6 +262,7 @@ class LocalHTTPEngine:
         temperature = float(kw.pop("temperature", 0.3))
         kw.pop("stream_cb", None)
         body = self._payload(chatml(msgs), max_new, temperature, stream=True)
+        produced = ""
         try:
             with self.httpx.stream("POST", self.root + "/completion", json=body,
                                    timeout=self.timeout) as response:
@@ -262,9 +277,17 @@ class LocalHTTPEngine:
                         event = json.loads(payload)
                     except json.JSONDecodeError:
                         continue
+                    timings = event.get("timings") or {}
+                    if timings:
+                        self.last_usage = {
+                            "in": int(timings.get("prompt_n") or self.last_usage["in"]),
+                            "out": int(timings.get("predicted_n") or self.last_usage["out"])}
                     piece = event.get("content") or ""
                     if piece:
+                        produced += piece
                         yield piece
+                        if self.looped(produced):
+                            break
                     if event.get("stop"):
                         break
         except ProviderError:
