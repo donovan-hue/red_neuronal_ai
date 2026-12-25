@@ -54,7 +54,7 @@ class WebContractTests(unittest.TestCase):
         node = shutil.which("node")
         if not node:
             self.skipTest("node no disponible")
-        for name in ("app.js", "avatar-demo.js"):
+        for name in ("app.js", "avatar-demo.js", "neural.js"):
             with self.subTest(script=name):
                 result = subprocess.run([node, "--check", str(WEB / name)],
                                         capture_output=True, text=True, timeout=60)
@@ -122,6 +122,22 @@ class WebContractTests(unittest.TestCase):
         for marker in ("nexus.theme.v1", "panel-open", "aria-expanded", "autosize"):
             with self.subTest(marker=marker):
                 self.assertIn(marker, app)
+
+    def test_neural_background_is_local_and_light(self):
+        html = (WEB / "index.html").read_text(encoding="utf-8")
+        self.assertIn('id="neural"', html)
+        self.assertIn('src="/neural.js"', html)
+        app = (WEB / "neural.js").read_text(encoding="utf-8")
+        for marker in ("requestAnimationFrame", "prefers-reduced-motion",
+                       "devicePixelRatio", "Math.min(window.devicePixelRatio || 1, 2)",
+                       "document.hidden"):
+            with self.subTest(marker=marker):
+                self.assertIn(marker, app)
+        self.assertNotIn("http://", app)
+        self.assertNotIn("https://", app)
+        css = (WEB / "style.css").read_text(encoding="utf-8")
+        self.assertIn(".neural-bg", css)
+        self.assertIn("position: fixed", css)
 
     def test_favicon_and_styles_exist(self):
         self.assertTrue((WEB / "favicon.svg").is_file())
