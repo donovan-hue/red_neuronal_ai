@@ -1,4 +1,4 @@
 # Termux/Android: torch no publica ruedas. Se instala con pkg y el extra local
 # es opcional: sin torch NEXUS usa el arnés determinista y los proveedores API.
-numpy==2.2.6
+numpy==2.5.5
 httpx==0.29.0
