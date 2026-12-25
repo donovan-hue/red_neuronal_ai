@@ -15,7 +15,6 @@ presentarse como resultados del código actual.
 | Lint | `ruff check .` | sin hallazgos |
 | Hash del modelo clásico | `sha256sum -c modelo.npz.sha256` | OK |
 | CI de GitHub | Actions del PR #4 | verde: lint+mypy, 3.10-3.13, cobertura, contratos, `pip-audit`, CodeQL, Docker |
-| UI web (Chrome Android) | captura real 127.0.0.1:8080 | carga completa; detectó el compositor oculto y el texto `eval:dle`, ambos corregidos en el rediseño |
 | Termux/Android aarch64 (Python 3.14.11, numpy 2.5.5) | `unittest`, `ruff`, servidor y cliente MCP | 136 pruebas OK, `ruff` limpio, `/api/health` 200, `/api/ready` 503 sin `torch`, 184 herramientas KRONOS MCP con lista blanca |
 
 Sin `torch`/`tokenizers` no se puede cargar el transformer: la comprobación

@@ -97,6 +97,22 @@ class WebContractTests(unittest.TestCase):
             with self.subTest(marker=marker):
                 self.assertIn(marker, app)
 
+    def test_hidden_attribute_wins_over_button_styles(self):
+        css = (WEB / "style.css").read_text(encoding="utf-8")
+        self.assertIn("[hidden] { display: none !important; }", css)
+        html = (WEB / "index.html").read_text(encoding="utf-8")
+        for control in ("b-eval", "b-train", "b-cfg", "b-logout"):
+            with self.subTest(control=control):
+                self.assertRegex(html, r'id="%s"[^>]*hidden' % control)
+
+    def test_mobile_topbar_keeps_only_essentials(self):
+        css = (WEB / "style.css").read_text(encoding="utf-8")
+        for marker in ("flex-wrap: nowrap", ".topbar .pills .pill:not(#p-eng)",
+                       ".topbar > .topbar-actions > .btn { display: none; }",
+                       "overflow-x: auto"):
+            with self.subTest(marker=marker):
+                self.assertIn(marker, css)
+
     def test_theme_toggle_and_mobile_drawer(self):
         html = (WEB / "index.html").read_text(encoding="utf-8")
         for control in ("b-theme", "b-panel", "scrim"):

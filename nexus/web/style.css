@@ -45,6 +45,9 @@ html[data-theme="light"] {
 
 * { box-sizing: border-box; }
 
+/* Un atributo hidden siempre gana a display de las clases. */
+[hidden] { display: none !important; }
+
 html, body { height: 100%; }
 
 body {
@@ -67,8 +70,9 @@ img { max-width: 100%; }
   top: 0;
   z-index: 20;
   display: flex;
+  flex-wrap: nowrap;
   align-items: center;
-  gap: 14px;
+  gap: 12px;
   padding: 10px clamp(12px, 2.2vw, 26px);
   min-height: var(--topbar-h);
   background: color-mix(in srgb, var(--bg-soft) 82%, transparent);
@@ -77,7 +81,7 @@ img { max-width: 100%; }
   border-bottom: 1px solid var(--line);
 }
 
-.brand { display: flex; align-items: center; gap: 11px; min-width: 0; }
+.brand { display: flex; align-items: center; gap: 10px; min-width: 0; flex: 0 1 auto; }
 
 .brand-avatar {
   width: 34px; height: 34px; border-radius: 50%;
@@ -90,14 +94,15 @@ img { max-width: 100%; }
 .brand-text { min-width: 0; }
 .brand-text h1 {
   margin: 0; font-size: 15px; font-weight: 700;
-  letter-spacing: 0.16em; line-height: 1.1;
+  letter-spacing: 0.14em; line-height: 1.1;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
 .brand-text p {
   margin: 1px 0 0; font-size: 10.5px; letter-spacing: 0.06em;
   text-transform: uppercase; color: var(--text-dim); white-space: nowrap;
 }
 
-.pills { display: flex; gap: 7px; flex-wrap: wrap; min-width: 0; }
+.pills { display: flex; gap: 7px; flex-wrap: nowrap; min-width: 0; overflow: hidden; }
 
 .pill {
   display: inline-flex; align-items: center; gap: 6px;
@@ -110,8 +115,8 @@ img { max-width: 100%; }
 .pill b { color: var(--text); font-weight: 600; }
 
 .topbar-actions {
-  margin-left: auto; display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
-  justify-content: flex-end;
+  margin-left: auto; display: flex; align-items: center; gap: 8px;
+  flex-wrap: nowrap; justify-content: flex-end;
 }
 
 /* ------------------------------------------------------------------ botones */
@@ -358,12 +363,26 @@ pre.config {
 }
 
 @media (max-width: 900px) {
-  :root { --topbar-h: 60px; }
-  .topbar { gap: 10px; padding: 9px 12px; }
+  :root { --topbar-h: 58px; }
+  .topbar { gap: 8px; padding: 8px 10px; }
   .brand-text p { display: none; }
-  .topbar-actions .hide-sm { display: none; }
-  .hide-sm { display: none; }
+  .brand-text h1 { font-size: 14px; }
+  .brand-avatar { width: 30px; height: 30px; }
+  .hide-sm, .topbar-actions .hide-sm { display: none; }
   .only-mobile { display: inline-flex; }
+  /* En el teléfono estorban: la barra muestra solo lo esencial. */
+  .topbar .pills .pill:not(#p-eng) { display: none; }
+  .topbar > .topbar-actions > .btn { display: none; }
+  .topbar > .topbar-actions > .btn[data-auth]:not([hidden]) { display: inline-flex; height: 34px; padding: 0 11px; font-size: 12.5px; }
+  .icon-btn { width: 34px; height: 34px; font-size: 15px; }
+
+  .ex {
+    flex-wrap: nowrap; overflow-x: auto; overflow-y: hidden;
+    scrollbar-width: none; -webkit-overflow-scrolling: touch;
+    padding-bottom: 2px; margin-bottom: 8px;
+  }
+  .ex::-webkit-scrollbar { display: none; }
+  .ex b { flex: 0 0 auto; font-size: 11.5px; }
 
   .layout { padding: 10px; min-height: calc(100dvh - var(--topbar-h)); }
   .chat { height: calc(100dvh - var(--topbar-h) - 20px); border-radius: 14px; }
