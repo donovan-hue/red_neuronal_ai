@@ -1,5 +1,9 @@
 # red_neuronal_ai
 
+> El asistente se muestra en la interfaz como **Sábado**. El repositorio y las
+> variables de entorno conservan el nombre técnico `NEXUS` para no romper el
+> despliegue ni el clon de Termux.
+
 Este repositorio contiene **dos demostradores separados**:
 
 - **Red neuronal clásica** en la raíz (`model.py`, `main.py`, `api.py`). `Procfile` despliega este servicio Flask legado.

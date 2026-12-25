@@ -18,6 +18,9 @@ versionado semántico.
 
 ### Cambiado
 
+- Nombre visible del asistente: **Sábado** (interfaz, título y exportación). Los
+  identificadores técnicos siguen siendo `NEXUS_*`, `/api/*` y el repo `red_neuronal_ai`.
+
 - Interfaz rediseñada: una columna en móvil, dos en escritorio, compositor fijo,
   panel lateral deslizante, temas claro y oscuro, tipografía y espaciados nuevos.
 - Los controles de administración (benchmark, entrenamiento, config) solo aparecen

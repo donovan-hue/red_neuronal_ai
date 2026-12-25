@@ -123,6 +123,17 @@ class WebContractTests(unittest.TestCase):
             with self.subTest(marker=marker):
                 self.assertIn(marker, app)
 
+    def test_visible_name_is_sabado_and_tech_names_stay(self):
+        html = (WEB / "index.html").read_text(encoding="utf-8")
+        self.assertIn("<title>Sábado · sistema de IA</title>", html)
+        self.assertIn("<h1>SÁBADO</h1>", html)
+        self.assertIn('aria-label="Conversación con Sábado"', html)
+        app = (WEB / "app.js").read_text(encoding="utf-8")
+        self.assertIn("Soy Sábado.", app)
+        # Los identificadores técnicos no cambian: despliegue y Termux intactos.
+        self.assertIn("X-Nexus-Api-Token", app)
+        self.assertIn("NEXUS_API_TOKEN", app)
+
     def test_neural_background_is_local_and_light(self):
         html = (WEB / "index.html").read_text(encoding="utf-8")
         self.assertIn('id="neural"', html)

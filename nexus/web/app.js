@@ -102,7 +102,7 @@
       let body = {};
       try { body = await response.clone().json(); } catch (_) { body = {}; }
       if (body.code === 'NEXUS_USER_AUTH_REQUIRED') {
-        const value = window.prompt('Clave de usuario NEXUS:') || '';
+        const value = window.prompt('Clave de usuario de Sábado:') || '';
         if (value) {
           setToken('nexusUserToken', value);
           response = await perform(value);
@@ -192,7 +192,7 @@
     const content = el('div', 'ai-content');
     const note = el('div', 'welcome');
     note.append(
-      document.createTextNode('Soy NEXUS. El motor activo y el estado del corpus aparecen arriba. '),
+      document.createTextNode('Soy Sábado. El motor activo y el estado del corpus aparecen arriba. '),
       document.createTextNode('Puedes preguntar, abrir la '),
       Object.assign(el('a', null, 'simulación con avatar'), { href: '/avatar-demo.html' }),
       document.createTextNode(' o pedir una búsqueda en el corpus.')
@@ -237,7 +237,7 @@
         method: 'POST', headers, body: JSON.stringify(payload), signal: controller.signal
       });
       if (response.status === 401 && !token('nexusApiToken')) {
-        const value = window.prompt('Token de acceso NEXUS (NEXUS_API_TOKEN):') || '';
+        const value = window.prompt('Token de acceso (NEXUS_API_TOKEN):') || '';
         if (value) {
           setToken('nexusApiToken', value);
           headers = { ...headers, 'X-Nexus-Api-Token': value };
@@ -465,7 +465,7 @@
   async function adminPost(path, payload) {
     let adminToken = token('nexusAdminToken');
     if (!adminToken && !authRole) {
-      adminToken = window.prompt('Token administrativo NEXUS:') || '';
+      adminToken = window.prompt('Token administrativo:') || '';
       if (!adminToken) return false;
       setToken('nexusAdminToken', adminToken);
     }
@@ -484,11 +484,11 @@
 
   // ---------------------------------------------------------------- acciones
   function exportConversation() {
-    const lines = ['# Conversación NEXUS', ''];
+    const lines = ['# Conversación con Sábado', ''];
     const items = HIST.length ? HIST : [];
     if (!items.length) { window.alert('No hay conversación que exportar.'); return; }
     items.forEach(item => {
-      lines.push(item.role === 'user' ? '**Usuario**' : '**NEXUS**', '', item.content, '');
+      lines.push(item.role === 'user' ? '**Usuario**' : '**Sábado**', '', item.content, '');
     });
     const blob = new Blob([lines.join('\n')], { type: 'text/markdown' });
     const link = document.createElement('a');

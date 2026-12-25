@@ -1,4 +1,4 @@
-/* NEXUS · avatar conversacional real (SSE contra /api/chat). */
+/* Sábado · avatar conversacional real (SSE contra /api/chat). */
 (() => {
   'use strict';
 
@@ -38,7 +38,7 @@
     const row = el('div', 'row ' + (role === 'user' ? 'user' : 'assistant'));
     const avatar = el('img', 'mini-avatar');
     avatar.src = '/nexus-avatar.svg';
-    avatar.alt = role === 'user' ? 'Tú' : 'NEXUS';
+    avatar.alt = role === 'user' ? 'Tú' : 'Sábado';
     avatar.width = 31;
     avatar.height = 31;
     const bubble = el('div', 'bubble', text);
@@ -68,7 +68,7 @@
       let body = {};
       try { body = await response.clone().json(); } catch (_) { body = {}; }
       if (body.code === 'NEXUS_USER_AUTH_REQUIRED') {
-        const value = window.prompt('Clave de usuario NEXUS:') || '';
+        const value = window.prompt('Clave de usuario de Sábado:') || '';
         if (value) {
           setToken('nexusUserToken', value);
           response = await perform(value);
@@ -104,7 +104,7 @@
         method: 'POST', headers, body: JSON.stringify(payload), signal: controller.signal
       });
       if (response.status === 401 && !token('nexusApiToken')) {
-        const value = window.prompt('Token de acceso NEXUS (NEXUS_API_TOKEN):') || '';
+        const value = window.prompt('Token de acceso (NEXUS_API_TOKEN):') || '';
         if (value) {
           setToken('nexusApiToken', value);
           headers = { ...headers, 'X-Nexus-Api-Token': value };
@@ -184,9 +184,9 @@
 
   function exportConversation() {
     if (!history.length) { window.alert('No hay conversación que exportar.'); return; }
-    const lines = ['# Conversación con NEXUS', ''];
+    const lines = ['# Conversación con Sábado', ''];
     history.forEach(item => {
-      lines.push(item.role === 'user' ? '**Usuario**' : '**NEXUS**', '', item.content, '');
+      lines.push(item.role === 'user' ? '**Usuario**' : '**Sábado**', '', item.content, '');
     });
     const blob = new Blob([lines.join('\n')], { type: 'text/markdown' });
     const link = document.createElement('a');
@@ -199,7 +199,7 @@
   function reset() {
     history = [];
     $('#messages').textContent = '';
-    addMessage('assistant', 'Hola. Soy NEXUS. Pregúntame algo o usa una sugerencia.');
+    addMessage('assistant', 'Hola. Soy Sábado. Pregúntame algo o usa una sugerencia.');
     $('#retryButton').disabled = true;
     setState('Disponible para conversar', false);
   }
