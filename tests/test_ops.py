@@ -85,12 +85,17 @@ class InstallScriptsTests(unittest.TestCase):
 
     def test_serve_script_stops_previous_and_waits_for_health(self):
         text = (ROOT / "nexus" / "scripts" / "serve_termux.sh").read_text(encoding="utf-8")
-        for marker in ("--stop", "--status", "--fg", "--no-open", "--open-only",
+        for marker in ("--stop", "--status", "--fg", "--no-open", "--open-only", "--dev", "NEXUS_LOG_CONSOLE",
                        "set_local_model.sh", "8081", "termux-open-url",
                        "termux-wake-lock", "disown",
                        "/api/health", "server.pid", "127.0.0.1:$PORT"):
             with self.subTest(marker=marker):
                 self.assertIn(marker, text)
+
+    def test_dev_mode_shows_backend_logs(self):
+        text = (ROOT / "nexus" / "scripts" / "serve_termux.sh").read_text(encoding="utf-8")
+        self.assertIn('"--dev"', text)
+        self.assertIn("NEXUS_LOG_CONSOLE=1", text)
 
     def test_local_model_start_mode_never_downloads(self):
         text = (ROOT / "nexus" / "scripts" / "set_local_model.sh").read_text(encoding="utf-8")

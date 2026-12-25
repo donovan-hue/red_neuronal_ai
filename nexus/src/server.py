@@ -452,7 +452,15 @@ class Handler(BaseHTTPRequestHandler):
     server_version = "NEXUS/1.1"
     protocol_version = "HTTP/1.1"
 
-    def log_message(self, *_args):
+    def log_message(self, fmt, *args):
+        """En modo desarrollo, cada petición y su código quedan en la terminal."""
+        if os.environ.get("NEXUS_LOG_CONSOLE") == "1":
+            try:
+                logging.getLogger("nexus.http").info(
+                    "%s %s %s", getattr(self, "command", "-"), getattr(self, "path", "-"),
+                    fmt % args)
+            except Exception:
+                pass
         return
 
     # ---------- utilidades de respuesta ----------
@@ -1335,7 +1343,14 @@ def setup_logging():
         ROOT / "runs" / "nexus.log", maxBytes=2_000_000, backupCount=3, encoding="utf-8")
     handler.setFormatter(logging.Formatter(
         '{"ts":"%(asctime)s","level":"%(levelname)s","logger":"%(name)s","msg":%(message)r}'))
-    logging.basicConfig(level=logging.INFO, handlers=[handler])
+    handlers = [handler]
+    if os.environ.get("NEXUS_LOG_CONSOLE") == "1":
+        # Modo desarrollo: todo lo que pasa se ve en la terminal del backend.
+        console = logging.StreamHandler()
+        console.setFormatter(logging.Formatter("%(asctime)s %(levelname)-7s %(name)s: %(message)s",
+                                               "%H:%M:%S"))
+        handlers.append(console)
+    logging.basicConfig(level=logging.INFO, handlers=handlers)
 
 
 def main():

@@ -3,6 +3,7 @@
 # Uso: bash nexus/scripts/serve_termux.sh [--stop|--status|--fg|--no-open|--open-only]
 #   --open-only  si ya está arriba, solo abre el navegador (atajo del teléfono)
 #   --fg  ejecuta en primer plano (no lo mata Android al salir de Termux)
+#   --dev igual que --fg pero mostrando en pantalla los registros del backend
 set -u
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
@@ -58,6 +59,17 @@ NO_OPEN=0
 for arg in "$@"; do
   [ "$arg" = "--no-open" ] && NO_OPEN=1
 done
+
+if [ "${1:-}" = "--dev" ]; then
+  echo "-- modo desarrollo: los errores se ven aquí y quedan en runs/nexus.log"
+  echo "   frontend: navegador en http://127.0.0.1:$PORT (se abre solo)"
+  echo "   backend : esta terminal · Ctrl+C para detener"
+  echo
+  stop_servers
+  (command -v termux-wake-lock >/dev/null 2>&1 && termux-wake-lock 2>/dev/null) || true
+  ( sleep 2; open_browser ) &
+  NEXUS_LOG_CONSOLE=1 PORT="$PORT" exec "$PY" -u nexus/src/server.py
+fi
 
 if [ "${1:-}" = "--open-only" ]; then
   if [ "$(health_code)" = "200" ]; then

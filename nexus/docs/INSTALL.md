@@ -44,6 +44,16 @@ docker compose up --build -d
 
 El puerto se publica solo en `127.0.0.1:8080`.
 
+## Modo desarrollo: ver los errores en pantalla
+
+```bash
+bash nexus/scripts/serve_termux.sh --dev
+```
+
+Deja el **backend en esta terminal** mostrando cada petición, aviso y error con hora, y
+abre el **frontend en el navegador**. Los mismos registros se guardan en
+`nexus/runs/nexus.log` (rotativo). Si algo falla, el mensaje aparece aquí tal cual.
+
 ## Comprobar que responde de verdad
 
 ```bash

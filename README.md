@@ -58,6 +58,15 @@ Corre en Android porque no necesita `torch`:
 Con el modelo entrenado, el servidor responde preguntas de corpus (`¿quién es…?`)
 citando el pasaje. Se identifica como `mini` en `/api/status`.
 
+## Modo desarrollo
+
+```bash
+bash nexus/scripts/serve_termux.sh --dev
+```
+
+Backend en la terminal con todos los registros a la vista y frontend en el navegador;
+lo mismo queda en `nexus/runs/nexus.log`.
+
 ## ¿Está respondiendo de verdad?
 
 ```bash
