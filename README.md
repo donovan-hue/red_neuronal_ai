@@ -74,6 +74,19 @@ Android cierra procesos en segundo plano: instala `pkg install termux-api` y usa
 `bash nexus/scripts/serve_termux.sh` (activa wakelock). Comprueba con
 `--status`; si quieres verlo en vivo usa `--fg`. Detalle en `nexus/docs/INSTALL.md`.
 
+## Motor de lenguaje real
+
+Dos caminos, ambos verificados por el propio script:
+
+```bash
+bash nexus/scripts/set_local_model.sh   # modelo dentro del teléfono (llama.cpp), sin claves
+bash nexus/scripts/set_provider.sh      # Gemini gratis / OpenAI / Anthropic, con prueba real
+```
+
+Con `provider: auto` el motor prefiere el servidor local si responde (`127.0.0.1:8081`),
+luego el proveedor con clave y, si no hay nada, el motor NumPy. Detalle en
+`nexus/docs/INSTALL.md`.
+
 ## Conectar un modelo de lenguaje real
 
 Sin `torch` en el teléfono, la única forma de tener conversación abierta es un

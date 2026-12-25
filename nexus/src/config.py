@@ -51,7 +51,11 @@ def validate(cfg, *, env=None):
                 raise ConfigError(f"providers.{name}.{field} es obligatorio")
         if spec["kind"] not in ("openai", "anthropic", "gemini"):
             raise ConfigError(f"providers.{name}.kind no soportado: {spec['kind']}")
-        if not spec["base_url"].startswith("https://"):
+        if spec.get("local"):
+            # Un modelo en el propio dispositivo habla HTTP en loopback; nada sale de aquí.
+            if not re.match(r"^http://(127\.0\.0\.1|localhost)(:\d+)?(/|$)", spec["base_url"]):
+                raise ConfigError(f"providers.{name}.base_url local debe apuntar a 127.0.0.1")
+        elif not spec["base_url"].startswith("https://"):
             raise ConfigError(f"providers.{name}.base_url debe usar https")
         cost = spec.get("cost_per_1k")
         if cost is not None:

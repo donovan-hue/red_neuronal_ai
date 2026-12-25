@@ -1,7 +1,7 @@
 {
   "_comment": "Configuración funcional principal. Los límites de seguridad y ciertas rutas también se validan en código.",
   "provider": "auto",
-  "_provider_help": "auto = usa API frontier si hay clave en entorno, si no, motor local entrenado aqui. Forzar: local | openai | anthropic | gemini",
+  "_provider_help": "auto = usa el servidor local (llama.cpp) si responde, si no la API con clave, si no el motor local entrenado aquí. Forzar: local | local_llm | openai | anthropic | gemini",
   "providers": {
     "openai": {
       "base_url": "https://api.openai.com/v1",
@@ -31,6 +31,18 @@
       "cost_per_1k": {
         "in": 0.0001,
         "out": 0.0004
+      }
+    },
+    "local_llm": {
+      "base_url": "http://127.0.0.1:8081/v1",
+      "model": "local",
+      "key_env": "NEXUS_LOCAL_KEY",
+      "kind": "openai",
+      "key_optional": true,
+      "local": true,
+      "cost_per_1k": {
+        "in": 0,
+        "out": 0
       }
     }
   },

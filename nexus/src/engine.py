@@ -176,6 +176,17 @@ class ProviderError(RuntimeError):
     pass
 
 
+def local_server_reachable(base_url, timeout=1.5):
+    """¿Hay un servidor OpenAI-compatible escuchando? (llama.cpp en el teléfono)."""
+    try:
+        import httpx
+        url = str(base_url).rstrip("/") + "/models"
+        response = httpx.get(url, timeout=timeout)
+        return response.status_code < 500
+    except Exception:
+        return False
+
+
 class APIEngine:
     kind = "api"
     def __init__(self, cfg, name=None):
@@ -186,16 +197,40 @@ class APIEngine:
         order = os.environ.get("NEXUS_PROVIDER_ORDER", "").split(",")
         order = [item.strip() for item in order if item.strip() in self.providers]
         self.priority = order + [k for k in self.providers if k not in order]
-        self.name = name or next((k for k in self.priority if os.environ.get(self.providers[k]["key_env"])), None)
+        if name:
+            if name not in self.providers:
+                raise RuntimeError(f"proveedor desconocido: {name}")
+            self.name = name
+        else:
+            self.name = next((k for k in self.priority
+                              if os.environ.get(self.providers[k]["key_env"])
+                              or (self.providers[k].get("key_optional") and self._is_up(k))), None)
         if not self.name:
-            raise RuntimeError("no hay clave de API en el entorno")
-        self.p = self.providers[self.name]
-        self.key = os.environ.get(self.p["key_env"])
+            raise RuntimeError("no hay clave de API ni servidor local en el entorno")
+        self.p = dict(self.providers[self.name])
+        if self.p.get("local"):
+            self.p["base_url"] = os.environ.get("NEXUS_LOCAL_URL", self.p["base_url"]).rstrip("/")
+            self.p["model"] = os.environ.get("NEXUS_LOCAL_MODEL", self.p["model"])
+            if name and not self._is_up(self.name):
+                raise RuntimeError(f"el servidor local {self.p['base_url']} no responde")
+        self.key = os.environ.get(self.p["key_env"], "") or ""
+        if not self.key and not self.p.get("key_optional"):
+            raise RuntimeError(f"falta {self.p['key_env']}")
+        self.is_local = bool(self.p.get("local"))
         self.timeout = float(os.environ.get("NEXUS_PROVIDER_TIMEOUT", "120"))
         self.retries = int(os.environ.get("NEXUS_PROVIDER_RETRIES", "2"))
         self.last_usage = {"in": 0, "out": 0}
         self.totals = {"in": 0, "out": 0, "calls": 0}
         self.last_cost = 0.0
+
+    def _is_up(self, name):
+        provider = self.providers[name]
+        base = os.environ.get("NEXUS_LOCAL_URL", provider["base_url"])
+        return local_server_reachable(base)
+
+    def _private_blocked(self):
+        """El modo privado prohíbe proveedores externos, no un modelo en el teléfono."""
+        return os.environ.get("NEXUS_PRIVATE_MODE") == "1" and not self.is_local
 
     # ---------- payloads ----------
     def _payload(self, messages, max_new, temperature, stop=None, stream=False):
@@ -207,7 +242,8 @@ class APIEngine:
                 body["stop"] = stop
             if stream:
                 body["stream"] = True
-            return f"{self.p['base_url']}/chat/completions", body, {"Authorization": f"Bearer {self.key}"}
+            headers = {"Authorization": f"Bearer {self.key}"} if self.key else {}
+            return f"{self.p['base_url']}/chat/completions", body, headers
         if k == "anthropic":
             sysmsg = " ".join(m["content"] for m in messages if m["role"] == "system")
             rest = [m for m in messages if m["role"] != "system"]
@@ -321,7 +357,7 @@ class APIEngine:
 
     def complete(self, prompt, max_new=600, temperature=0.4, top_k=None, top_p=None,
                  stop=None, messages=None, stream_cb=None):
-        if os.environ.get("NEXUS_PRIVATE_MODE") == "1":
+        if self._private_blocked():
             raise RuntimeError("proveedores externos deshabilitados en modo privado")
         msgs = messages or self._messages_from_prompt(prompt)
         url, body, hdr = self._payload(msgs, max_new, temperature, stop=stop)
@@ -359,7 +395,7 @@ class APIEngine:
 
     def stream(self, prompt, **kw):
         """Streaming SSE del proveedor; si no esta disponible, degrada a trozos."""
-        if os.environ.get("NEXUS_PRIVATE_MODE") == "1":
+        if self._private_blocked():
             raise RuntimeError("proveedores externos deshabilitados en modo privado")
         msgs = kw.pop("messages", None) or self._messages_from_prompt(prompt)
         max_new = kw.pop("max_new", 600)
@@ -410,6 +446,8 @@ class APIEngine:
 
     def info(self):
         return {"kind": "api", "provider": self.name, "model": self.p["model"],
+                "local": bool(self.p.get("local")),
+                "base_url": self.p["base_url"] if self.p.get("local") else None,
                 "tokens": dict(self.totals), "last_cost_usd": round(self.last_cost, 6)}
 
 
@@ -466,7 +504,10 @@ def make_engine(cfg, force=None):
     """Devuelve el motor configurado. ``routing.mode=auto`` construye un router."""
     which = "local" if os.environ.get("NEXUS_PRIVATE_MODE") == "1" else (force or cfg.get("provider", "auto"))
     if which == "local":
-        return LocalEngine(cfg)
+        try:
+            return LocalEngine(cfg)
+        except Exception:
+            return APIEngine(cfg, "local_llm")
     routing = cfg.get("routing") or {}
     if routing.get("mode") == "auto":
         engines = _build_engines(cfg, which)

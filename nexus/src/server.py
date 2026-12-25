@@ -171,8 +171,9 @@ def boot(force=False):
             error = None
         except ImportError:
             eng = None
-            error = ("sin torch en este dispositivo: el arnés determinista responde "
-                     "cálculo, fecha y búsqueda en el corpus")
+            error = ("sin modelo de lenguaje: ejecuta nexus/scripts/set_local_model.sh "
+                     "(modelo en el teléfono) o set_provider.sh (clave de API). "
+                     "Mientras tanto el arnés resuelve cálculo, fecha y corpus")
         except Exception as exc:
             eng = None
             error = _safe_error(exc)
@@ -905,9 +906,10 @@ class Handler(BaseHTTPRequestHandler):
                 local = harness.answer(q, _STATE.get("index"))
                 if local is None:
                     emit({"type": "error",
-                          "message": "sin modelo de lenguaje: configura una clave de proveedor "
-                                     "(Gemini tiene capa gratis) o instala torch. Mientras "
-                                     "tanto el arnés resuelve cálculo, fecha y corpus."})
+                          "message": "sin modelo de lenguaje: ejecuta 'set_local_model' para "
+                                     "tener un modelo dentro del teléfono, o 'set_provider' con "
+                                     "una clave. Mientras tanto el arnés resuelve cálculo, "
+                                     "fecha y corpus."})
                     return
                 emit({"type": "start", "engine": {"kind": "harness", "via": local["via"]}})
                 for piece in harness.stream_pieces(local["answer"]):

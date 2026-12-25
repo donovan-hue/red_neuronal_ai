@@ -79,6 +79,8 @@ Evidencia por bloque: `tests/`, `checklist_local/server.py --run`,
       un servidor MCP falso (`tests/fixtures/mcp_echo.py`).
 - [x] Configuración de proveedor real (`set_provider.sh`, `nexus/.env` con
       permisos 600) y token solo cuando hay exposición.
+- [x] Motor de lenguaje real en el teléfono (llama.cpp + `local_llm`) y validación de
+      claves al guardarlas.
 - [x] Apertura tipo app: atajo de Termux:Widget, arranque con Termux:Boot y
       manifiesto instalable con iconos y service worker.
 - [x] Instalación de un solo paso en Termux (`install_termux.sh`,

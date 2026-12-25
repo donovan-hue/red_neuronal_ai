@@ -76,7 +76,34 @@ bash nexus/scripts/serve_termux.sh --fg      # primer plano (Ctrl+C para parar)
 Para que arranque al encender el teléfono, instala la app **Termux:Boot** y copia
 `nexus/deploy/termux-boot.sh` a `~/.termux/boot/`.
 
-## 4. Modelo de lenguaje (opcional, recomendado)
+## 4. Modelo de lenguaje: dos caminos reales
+
+**A. Dentro del teléfono, sin claves ni nube** (recomendado para privacidad):
+
+```bash
+bash nexus/scripts/set_local_model.sh          # Qwen2.5 1.5B (~1 GB, responde todo)
+bash nexus/scripts/set_local_model.sh --small  # 0.5B (~0.4 GB, más rápido y simple)
+bash nexus/scripts/set_local_model.sh --status # ¿está arriba?
+bash nexus/scripts/set_local_model.sh --stop   # apagarlo
+bash nexus/scripts/serve_termux.sh             # reiniciar Sábado
+```
+
+Instala `llama.cpp`, descarga el modelo, lo deja escuchando en `127.0.0.1:8081`
+y escribe `NEXUS_LOCAL_URL` en `nexus/.env`. El motor lo detecta solo y funciona
+también con `NEXUS_PRIVATE_MODE=1`.
+
+**B. Clave de API** (más capaz, requiere internet):
+
+```bash
+bash nexus/scripts/set_provider.sh   # 1 Gemini gratis · 2 OpenAI · 3 Anthropic
+```
+
+El script **prueba la clave con una petición real** antes de darla por buena.
+
+**Orden de preferencia del motor** (`provider: auto`): servidor local si responde →
+proveedor con clave → motor NumPy entrenado en el dispositivo.
+
+## 4b. Detalle del modelo entrenado aquí
 
 Sin `torch`, Sábado responde cálculo, fecha y corpus con el arnés y el modelo `mini`.
 Para conversación abierta, conecta un proveedor:

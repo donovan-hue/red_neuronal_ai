@@ -7,6 +7,12 @@ versionado semántico.
 
 ### Añadido
 
+- Motor de lenguaje real dentro del dispositivo: proveedor `local_llm`
+  (OpenAI-compatible en loopback, sin clave) y `nexus/scripts/set_local_model.sh`
+  para instalar llama.cpp, descargar un GGUF y arrancarlo con wakelock.
+- `set_provider.sh` prueba la clave con una petición real y explica el fallo sin
+  mostrarla; opción 4 para el modelo local.
+
 - Uso como app: `nexus/scripts/install_home.sh` (atajo de Termux:Widget y arranque
   con Termux:Boot), manifiesto instalable, iconos 192/512 y service worker; el
   servidor sirve `.webmanifest` y `.png` con su tipo correcto.
