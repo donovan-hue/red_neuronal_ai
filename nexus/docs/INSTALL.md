@@ -44,6 +44,17 @@ docker compose up --build -d
 
 El puerto se publica solo en `127.0.0.1:8080`.
 
+## Comprobar que responde de verdad
+
+```bash
+bash nexus/scripts/test_engine.sh                 # pregunta de prueba
+bash nexus/scripts/test_engine.sh "escribe un verso"
+```
+
+Imprime el motor activo, si el modelo local responde, la respuesta y un
+**VEREDICTO**. Que el comando devuelva el prompt `$` es normal: significa que
+terminó, no que falló.
+
 ## Abrirlo como una app (un toque, sin Termux)
 
 ```bash

@@ -58,6 +58,15 @@ Corre en Android porque no necesita `torch`:
 Con el modelo entrenado, el servidor responde preguntas de corpus (`¿quién es…?`)
 citando el pasaje. Se identifica como `mini` en `/api/status`.
 
+## ¿Está respondiendo de verdad?
+
+```bash
+bash nexus/scripts/test_engine.sh
+```
+
+Muestra el motor activo, si el modelo local responde y la respuesta, con un
+veredicto final. Detalle en `nexus/docs/INSTALL.md`.
+
 ## Abrirlo en el teléfono como una app
 
 ```bash

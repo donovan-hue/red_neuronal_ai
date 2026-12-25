@@ -163,6 +163,23 @@ def _isolated_agent(handler, agent):
     return clone, memory
 
 
+def tune_for_small_local(cfg, info):
+    """Ajusta el agente cuando el motor es un modelo chico en el teléfono.
+
+    Un 0.5B no puede sostener 3 muestras y una reflexión extra: se hace lento y
+    el verificador rechaza todo. Se pide una sola respuesta, más sobria.
+    """
+    info = info or {}
+    if not info.get("local"):
+        return cfg
+    agent = cfg.setdefault("agent", {})
+    agent["self_consistency"] = 1
+    agent["temperature"] = min(float(agent.get("temperature", 0.6)), 0.3)
+    agent["reflect"] = False
+    agent["max_tokens"] = min(int(agent.get("max_tokens", 320)), 256)
+    return cfg
+
+
 def boot(force=False):
     with _BOOT_LOCK:
         if _STATE["agent"] and not force:
@@ -183,6 +200,11 @@ def boot(force=False):
         except Exception as exc:
             eng = None
             error = _safe_error(exc)
+        if eng is not None and hasattr(eng, "info"):
+            try:
+                tune_for_small_local(cfg, eng.info())
+            except Exception:
+                pass
         # La instancia de arranque no almacena conversaciones en el disco.
         mem = AG.T.Memory(":memory:") if eng else None
         _STATE.update(cfg=cfg, engine=eng, agent=AG.Agent(cfg, eng, index=index, memory=mem) if eng else None,

@@ -168,3 +168,26 @@ class ProviderErrorTests(unittest.TestCase):
         import server
         message = server._safe_error(engine.ProviderError("proveedor gemini: HTTP 400"))
         self.assertIn("modelo local", message)
+
+
+class LocalTuningTests(unittest.TestCase):
+    def test_small_local_model_gets_single_sample(self):
+        import copy
+
+        import server
+        cfg = {"agent": {"self_consistency": 3, "temperature": 0.6, "reflect": True,
+                         "max_tokens": 320}}
+        tuned = server.tune_for_small_local(copy.deepcopy(cfg), {"local": True})
+        self.assertEqual(tuned["agent"]["self_consistency"], 1)
+        self.assertLessEqual(tuned["agent"]["temperature"], 0.3)
+        self.assertFalse(tuned["agent"]["reflect"])
+        self.assertLessEqual(tuned["agent"]["max_tokens"], 256)
+
+    def test_cloud_engine_keeps_its_settings(self):
+        import copy
+
+        import server
+        cfg = {"agent": {"self_consistency": 3, "temperature": 0.6, "reflect": True}}
+        tuned = server.tune_for_small_local(copy.deepcopy(cfg), {"local": False})
+        self.assertEqual(tuned["agent"]["self_consistency"], 3)
+        self.assertTrue(tuned["agent"]["reflect"])

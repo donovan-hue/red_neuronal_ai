@@ -68,6 +68,7 @@ class CiDockerTests(unittest.TestCase):
 class InstallScriptsTests(unittest.TestCase):
     def test_install_and_serve_scripts_are_valid_bash(self):
         for name in ("install_termux.sh", "install_home.sh", "serve_termux.sh",
+                     "test_engine.sh",
                      "set_provider.sh", "verify_termux.sh"):
             with self.subTest(script=name):
                 path = ROOT / "nexus" / "scripts" / name
@@ -87,6 +88,13 @@ class InstallScriptsTests(unittest.TestCase):
         for marker in ("--stop", "--status", "--fg", "--no-open", "--open-only", "termux-open-url",
                        "termux-wake-lock", "disown",
                        "/api/health", "server.pid", "127.0.0.1:$PORT"):
+            with self.subTest(marker=marker):
+                self.assertIn(marker, text)
+
+    def test_engine_checker_gives_a_verdict(self):
+        text = (ROOT / "nexus" / "scripts" / "test_engine.sh").read_text(encoding="utf-8")
+        for marker in ("/api/status", "/api/chat", "VEREDICTO", "local_model",
+                       "set_local_model", "serve_termux.sh"):
             with self.subTest(marker=marker):
                 self.assertIn(marker, text)
 
