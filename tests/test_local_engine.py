@@ -82,6 +82,16 @@ class LocalModelTests(unittest.TestCase):
         self.assertEqual(eng.complete("hola", max_new=8), "Hola, soy Sábado.")
         self.assertEqual(eng.totals["out"], 4)
 
+    def test_local_model_wins_over_broken_cloud_key(self):
+        os.environ["GEMINI_API_KEY"] = "AIzaCLAVEINVALIDA"
+        eng = engine.APIEngine(self.cfg)
+        self.assertEqual(eng.name, "local_llm")
+        self.assertEqual(eng.complete("hola", max_new=8), "Hola, soy Sábado.")
+
+    def test_explicit_cloud_provider_is_still_honoured(self):
+        os.environ["GEMINI_API_KEY"] = "clave-de-prueba"
+        self.assertEqual(engine.APIEngine(self.cfg, "gemini").name, "gemini")
+
     def test_local_provider_works_in_private_mode(self):
         os.environ["NEXUS_PRIVATE_MODE"] = "1"
         eng = engine.APIEngine(self.cfg, "local_llm")

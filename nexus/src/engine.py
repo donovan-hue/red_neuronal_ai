@@ -202,9 +202,13 @@ class APIEngine:
                 raise RuntimeError(f"proveedor desconocido: {name}")
             self.name = name
         else:
-            self.name = next((k for k in self.priority
-                              if os.environ.get(self.providers[k]["key_env"])
-                              or (self.providers[k].get("key_optional") and self._is_up(k))), None)
+            # Primero el modelo del propio dispositivo (gratis, privado y sin clave);
+            # una clave inválida nunca debe tapar un motor que sí funciona.
+            candidates = [k for k in self.priority
+                          if self.providers[k].get("key_optional") and self._is_up(k)]
+            candidates += [k for k in self.priority
+                           if k not in candidates and os.environ.get(self.providers[k]["key_env"])]
+            self.name = candidates[0] if candidates else None
         if not self.name:
             raise RuntimeError("no hay clave de API ni servidor local en el entorno")
         self.p = dict(self.providers[self.name])

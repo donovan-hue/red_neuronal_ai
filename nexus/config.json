@@ -1,7 +1,7 @@
 {
   "_comment": "Configuración funcional principal. Los límites de seguridad y ciertas rutas también se validan en código.",
   "provider": "auto",
-  "_provider_help": "auto = usa el servidor local (llama.cpp) si responde, si no la API con clave, si no el motor local entrenado aquí. Forzar: local | local_llm | openai | anthropic | gemini",
+  "_provider_help": "auto = servidor local (llama.cpp) si responde; si no, la API con clave; si no, el motor local entrenado aquí. Forzar: local | local_llm | openai | anthropic | gemini",
   "providers": {
     "openai": {
       "base_url": "https://api.openai.com/v1",
