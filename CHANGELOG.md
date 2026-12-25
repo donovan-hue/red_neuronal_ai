@@ -45,6 +45,12 @@ versionado semántico.
 - Cierre de conexiones SSE y de procesos hijos al apagar el servidor.
 - Rutas de subida fuera del árbol del repositorio.
 - Importación de `model` cuando `nexus/src` está en `sys.path`.
+- `/entrenar` autentica antes de leer y validar el cuerpo (401/503 primero).
+- `bench.py` usaba `config.load()` sin ruta y una función inexistente del motor.
+- El JS embebido de `nexus_single.py` recibía `\\d` y `\\b` mal escapados; el
+  regex de MCM/MCD no extraía números en el navegador.
+- El checkpoint `modelo.npz` podía quedar reescrito por las pruebas; ahora se aísla
+  y una prueba vigila el hash publicado.
 
 ## [0.1] — versión publicada anterior
 
