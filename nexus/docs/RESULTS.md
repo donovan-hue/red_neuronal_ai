@@ -15,6 +15,7 @@ presentarse como resultados del código actual.
 | Lint | `ruff check .` | sin hallazgos |
 | Hash del modelo clásico | `sha256sum -c modelo.npz.sha256` | OK |
 | CI de GitHub | Actions del PR #4 | verde: lint+mypy, 3.10-3.13, cobertura, contratos, `pip-audit`, CodeQL, Docker |
+| Termux/Android aarch64 (Python 3.14.11, numpy 2.5.5) | `unittest`, `ruff`, servidor y cliente MCP | 133 pruebas OK, `ruff` limpio, `/api/health` 200, `/api/ready` 503 sin `torch`, 184 herramientas KRONOS MCP con lista blanca |
 
 Sin `torch`/`tokenizers` no se puede cargar el transformer: la comprobación
 `nexus_runtime` queda bloqueada y **no hay cifras de calidad del modelo grande en

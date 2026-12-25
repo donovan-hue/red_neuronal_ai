@@ -58,8 +58,10 @@ pruebas en este repositorio; lo pendiente **no** se presenta como terminado.
 
 ## Pendiente (requiere entorno o decisión externa)
 
-- **Ejecución real en un teléfono Android** con Termux, incluido KRONOS MCP contra
-  su backend. Los pasos están documentados; no se han ejecutado aquí.
+- **Ejecución real en un teléfono Android** con Termux: instalación, 133 pruebas,
+  `ruff`, servidor y KRONOS MCP ya verificados en un dispositivo aarch64 con Python
+  3.14.11. Falta el modelo local (no hay `torch` para Android) y una respuesta
+  `ok:true` del backend KRONOS autenticado.
 - **Reentrenamiento del modelo grande**: requiere `torch` y GPU; este entorno no los
   tiene. La validación publicada usa la cola de `train.bin` del release, no un
   conjunto independiente (ver `nexus/models/manifest.json` → `val_independent`).

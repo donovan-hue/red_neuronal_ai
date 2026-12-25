@@ -9,10 +9,16 @@ Las tareas condicionadas requieren decisión explícita del propietario. No subi
 secretos ni datos privados.
 
 **Estado al 2026-12-25:** bloques 1, 3 (cliente), 4, 6, 7, 9 y la parte de
-documentación/despliegue están implementados y cubiertos por pruebas locales
-(`114+` pruebas unittest, `checklist_local` 27 ok / 0 fallos / 1 bloqueado por
-`torch`). Sigue sin verificarse en un teléfono Android real ni con el backend
-KRONOS real; el modelo grande no se ha reentrenado aquí.
+documentación/despliegue están implementados y cubiertos por pruebas locales.
+
+Además se verificó en un **Android real con Termux** (aarch64, Python 3.14.11,
+numpy 2.5.5 del sistema, node 26.15.1): 133 pruebas unittest en verde, `ruff`
+limpio, hash del modelo OK, `checklist_local` 27 ok / 0 fallos / 1 bloqueado,
+servidor arriba con `/api/health` 200, estáticos 200, OpenAPI 200 y errores
+400/403/503/404 correctos. El cliente MCP se conectó al **KRONOS MCP real**
+(184 herramientas, lista blanca y bloqueo de no autorizadas verificados); una
+respuesta `ok:true` de KRONOS necesita su backend autenticado. Sin `torch` el
+transformer local no se puede cargar en el teléfono.
 
 Evidencia por bloque: `tests/`, `checklist_local/server.py --run`,
 `nexus/docs/ROADMAP.md`.
@@ -40,16 +46,17 @@ Evidencia por bloque: `tests/`, `checklist_local/server.py --run`,
 
 ## 2. Android, Termux y operación individual
 
-- [ ] Instalar en el teléfono real y registrar versión de Android, arquitectura,
-      Termux, almacenamiento, memoria y Python.
-- [ ] Verificar NumPy, tokenizers y PyTorch en el dispositivo. Documentado que
-      `torch` no tiene ruedas oficiales en Termux (`nexus/docs/TERMUX.md`), sin
-      verificación física.
+- [x] Instalado en el teléfono real: Android aarch64, Termux, Python 3.14.11,
+      node 26.15.1, repo en `~/red_neuronal_ai` (rama del PR).
+- [x] NumPy 2.5.5 disponible como paquete de Termux; `tokenizers` 0.23.3 requiere
+      `LD_PRELOAD=$PREFIX/lib/libpython3.14.so`; `torch` no existe para Android y
+      queda documentado como alternativa el arnés determinista o un proveedor API.
 - [ ] Descargar el checkpoint, ejecutar el modelo local y medir memoria, latencia,
-      batería y temperatura en el teléfono.
-- [x] Inicio, autenticación, conversación y cierre probados en Linux
-      (`tests/test_server_api.py`, `tests/test_private_mode.py`); falta repetirlo en
-      Android.
+      batería y temperatura: imposible sin `torch` en el dispositivo.
+- [x] Inicio del servidor y API probados en el teléfono: `/api/health` 200,
+      estáticos 200, OpenAPI 200, `/api/ready` 503 sin motor, validaciones 400,
+      admin 403, historial 503, desconocido 404 y SSE de error saneado. El chat real
+      queda pendiente de motor; la autenticación se probó en Linux.
 - [x] Sin llamadas a proveedores cuando no hay claves ni motor `api`
       (`checklist_local` → `local_only`, `tests/test_engine_security.py`).
 - [x] Errores comprensibles: configuración validada al iniciar, `/api/ready`,
@@ -70,7 +77,11 @@ Evidencia por bloque: `tests/`, `checklist_local/server.py --run`,
       todos los clientes al apagar.
 - [x] Pruebas de desconexión, permisos, entradas inválidas y salidas maliciosas con
       un servidor MCP falso (`tests/fixtures/mcp_echo.py`).
-- [ ] Conexión completa en Termux, incluida una herramienta del backend KRONOS real.
+- [x] Conexión completa en Termux con el KRONOS MCP real: handshake, 184
+      herramientas, `allow_tools` deja solo la autorizada, bloqueo de las demás y
+      registro `mcp_kronos_*` con descripción `[MCP no confiable]`. Las llamadas al
+      backend devuelven 401/`UPSTREAM_TIMEOUT` porque su backend no está
+      autenticado/levantado; falta una respuesta `ok:true`.
 - [x] Documentación conjunta y ejemplo de configuración privada
       (`nexus/docs/TERMUX.md` §5, `nexus/config.json` → `mcp`).
 

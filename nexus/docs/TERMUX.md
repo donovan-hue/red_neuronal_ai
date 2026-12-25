@@ -1,10 +1,21 @@
 # NEXUS en Termux (Android)
 
 Guía de instalación, operación, actualización y recuperación en un teléfono.
-**Estado:** los pasos son los probados en Linux x86-64 y las dependencias declaradas;
-el funcionamiento en un dispositivo Android concreto **no se ha verificado en este
-repositorio**. Anota en tu copia lo que realmente funcione y no lo presentes como
-garantía.
+**Estado:** probado en un dispositivo Android aarch64 con Termux (Python 3.14.11,
+numpy 2.5.5 del sistema, node 26.15.1). Resultado de esa prueba:
+
+- 133 pruebas unittest en verde y `ruff check .` limpio con `pkg install ruff`.
+- Servidor arriba en `127.0.0.1:8080`: `/api/health` 200, estáticos 200,
+  `/api/openapi.yaml` 200, `/api/ready` 503 (sin `torch`), validaciones 400,
+  rutas admin 403, historial 503, ruta desconocida 404 y SSE de error saneado.
+- `tokenizers` instalado por pip en Termux necesita `LD_PRELOAD`:
+  `LD_PRELOAD="$PREFIX/lib/libpython3.14.so" python -c "import tokenizers"`.
+- `torch` no está disponible para Android: el transformer local no se puede cargar.
+- Cliente MCP contra KRONOS MCP real: 184 herramientas, `allow_tools` y bloqueo
+  verificados; su backend respondió 401/`UPSTREAM_TIMEOUT` sin credenciales.
+
+En otro dispositivo los pasos pueden variar; anota lo que funcione realmente y no lo
+presentes como garantía.
 
 ## 1. Requisitos
 
