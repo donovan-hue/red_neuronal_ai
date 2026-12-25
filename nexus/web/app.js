@@ -345,9 +345,11 @@
     if (!engine) return;
     const label = engine.kind === 'local'
       ? 'local ' + (engine.params_M ?? '?') + 'M'
-      : engine.kind === 'router'
-        ? 'router (' + (engine.last || 'auto') + ')'
-        : (engine.provider || 'api') + ' · ' + (engine.model || '');
+      : engine.kind === 'harness'
+        ? 'arnés sin LLM'
+        : engine.kind === 'router'
+          ? 'router (' + (engine.last || 'auto') + ')'
+          : (engine.provider || 'api') + ' · ' + (engine.model || '');
     const pill = $('#p-eng');
     pill.textContent = 'motor: ';
     pill.appendChild(el('b', null, label));
@@ -376,6 +378,8 @@
       row.append(el('span', null, key), el('b', null, value));
       st.appendChild(row);
     });
+    if (data.engine) setEngine(data.engine);
+    else if (data.harness_available) setEngine({ kind: 'harness' });
     if (data.error) st.appendChild(el('div', 'warn', String(data.error)));
     $('#p-docs').textContent = 'corpus: ';
     $('#p-docs').appendChild(el('b', null, (data.docs_indexed || 0) + ' frags'));

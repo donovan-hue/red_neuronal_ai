@@ -32,6 +32,13 @@ El checkpoint NPZ se carga con `allow_pickle=False`. No se admiten checkpoints p
 
 API: `POST /predecir` (requiere `x1` y `x2`), `POST /entrenar` y `GET /health`. Los cuerpos JSON se validan y el entrenamiento tiene límites de tamaño. `POST /entrenar` requiere `API_TRAIN_TOKEN` y el header `X-API-Train-Token`.
 
+## Sin motor LLM (modo arnés)
+
+Si no hay `torch` (Android) ni claves de proveedor, el servidor **sigue respondiendo**
+con reglas exactas: aritmética, porcentajes, mcm/mcd, conversiones, fecha/hora y
+búsqueda en el corpus. Se identifica como `arnés sin LLM` y no inventa respuestas
+abiertas: las declara fuera de su alcance.
+
 ## Seguridad al ejecutar
 
 - Todo escucha en `127.0.0.1` por defecto: no queda visible en la red ni en internet.

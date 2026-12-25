@@ -5,6 +5,12 @@ versionado semántico.
 
 ## [Unreleased] — 1.1.0
 
+### Añadido
+
+- Arnés determinista como respaldo del servidor y de `POST /v1/chat/completions`
+  cuando no hay motor LLM: responde cálculo, porcentajes, mcm/mcd, conversiones,
+  fecha y corpus, y declara el resto fuera de alcance. Estado `harness_available`.
+
 ### Cambiado
 
 - Interfaz rediseñada: una columna en móvil, dos en escritorio, compositor fijo,

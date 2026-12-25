@@ -25,6 +25,7 @@ from pathlib import Path
 
 import auth
 import config as config_module
+import harness
 import limits
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -143,6 +144,10 @@ def boot(force=False):
         try:
             eng = E.make_engine(cfg)
             error = None
+        except ImportError:
+            eng = None
+            error = ("sin torch en este dispositivo: el arnés determinista responde "
+                     "cálculo, fecha y búsqueda en el corpus")
         except Exception as exc:
             eng = None
             error = _safe_error(exc)
@@ -193,7 +198,7 @@ def status():
             report = None
     checkpoint = ROOT / cfg["train"]["ckpt"]
     return {"provider": cfg.get("provider"), "engine": eng.info() if eng else None,
-            "error": _STATE["err"],
+            "error": _STATE["err"], "harness_available": eng is None,
             "docs_indexed": len(_STATE["index"]) if _STATE["index"] else 0,
             "config": {"model": cfg["model"], "agent": cfg["agent"], "rag": cfg["rag"]},
             "train": train, "eval": report,
@@ -711,8 +716,26 @@ class Handler(BaseHTTPRequestHandler):
             if not hmac.compare_digest(self.headers.get("X-Nexus-Api-Token", ""), expected):
                 return self._openai_error(401, "token de API inválido", "authentication_error")
         if agent is None:
-            return self._openai_error(503, "sin motor disponible: " + str(_STATE["err"]),
-                                      "service_unavailable")
+            local = harness.answer(q, _STATE.get("index"))
+            if local is None:
+                return self._openai_error(
+                    503, "sin motor de lenguaje: hace falta torch o un proveedor configurado",
+                    "service_unavailable")
+            prompt_tokens = _estimate_tokens(q)
+            completion_tokens = _estimate_tokens(local["answer"])
+            return self._send(200, {
+                "id": "chatcmpl-" + uuid.uuid4().hex[:24],
+                "object": "chat.completion",
+                "created": int(time.time()),
+                "model": model,
+                "choices": [{"index": 0,
+                             "message": {"role": "assistant", "content": local["answer"]},
+                             "finish_reason": "stop"}],
+                "usage": {"prompt_tokens": prompt_tokens,
+                          "completion_tokens": completion_tokens,
+                          "total_tokens": prompt_tokens + completion_tokens},
+                "nexus": {"engine": "harness", "via": local["via"]},
+            })
         if not _CHAT_SLOTS.acquire(blocking=False):
             return self._openai_error(429, "servidor ocupado; intenta de nuevo", "rate_limit_error")
         memory = None
@@ -843,7 +866,21 @@ class Handler(BaseHTTPRequestHandler):
 
         try:
             if agent is None:
-                emit({"type": "error", "message": "Sin motor disponible: " + str(_STATE["err"])})
+                local = harness.answer(q, _STATE.get("index"))
+                if local is None:
+                    emit({"type": "error",
+                          "message": "sin motor de lenguaje: esta pregunta necesita un LLM y "
+                                     "aquí no hay torch ni proveedor configurado. El arnés "
+                                     "determinista sí resuelve cálculo, fecha y corpus."})
+                    return
+                emit({"type": "start", "engine": {"kind": "harness", "via": local["via"]}})
+                for piece in harness.stream_pieces(local["answer"]):
+                    emit({"type": "token", "text": piece})
+                emit({"type": "done", "answer": local["answer"], "trace": [], "sources": [],
+                      "guarded": False, "verify_ok": True,
+                      "verify_note": "arnés determinista · " + local["via"],
+                      "votes": None, "k": 0, "candidates": [], "conversation_id": None,
+                      "usage": None, "cost_usd": 0})
                 return
             emit({"type": "start", "engine": _STATE["engine"].info()})
             result = agent.solve(q.strip(), history=clean_history,

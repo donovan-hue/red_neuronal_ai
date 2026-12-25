@@ -77,6 +77,8 @@ Evidencia por bloque: `tests/`, `checklist_local/server.py --run`,
       todos los clientes al apagar.
 - [x] Pruebas de desconexión, permisos, entradas inválidas y salidas maliciosas con
       un servidor MCP falso (`tests/fixtures/mcp_echo.py`).
+- [x] Sin motor LLM el servidor responde con el arnés determinista y la UI lo
+      muestra como «arnés sin LLM» (`nexus/src/harness.py`, 9 pruebas).
 - [x] Interfaz responsive (móvil, tablet, escritorio), temas claro/oscuro,
       panel lateral y controles de administración ocultos salvo admin.
 - [x] Blindaje de exposición: loopback por defecto en los tres servidores,
