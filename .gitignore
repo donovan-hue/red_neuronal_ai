@@ -30,3 +30,6 @@ backups/
 data/
 nexus/data/
 !data/.gitkeep
+# Modelo pequeño entrenado en el dispositivo
+nexus/models/mini.npz
+nexus/models/mini.json

@@ -369,6 +369,7 @@
       ['perplejidad', last.val != null ? Math.exp(last.val).toFixed(1) : '—'],
       ['documentos', String(data.docs_indexed ?? 0)],
       ['parámetros', data.engine && data.engine.params_M ? data.engine.params_M + 'M' : '—'],
+      ['modelo mini', data.mini ? data.mini.docs + ' pasajes · ' + data.mini.steps + ' pasos' : 'sin entrenar'],
       ['tareas', Object.entries(data.tasks || {})
         .filter(([, value]) => value && value.state && value.state !== 'idle')
         .map(([name, value]) => name + ': ' + value.state).join(' · ') || 'inactivas']

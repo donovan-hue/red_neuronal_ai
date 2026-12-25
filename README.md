@@ -32,6 +32,19 @@ El checkpoint NPZ se carga con `allow_pickle=False`. No se admiten checkpoints p
 
 API: `POST /predecir` (requiere `x1` y `x2`), `POST /entrenar` y `GET /health`. Los cuerpos JSON se validan y el entrenamiento tiene límites de tamaño. `POST /entrenar` requiere `API_TRAIN_TOKEN` y el header `X-API-Train-Token`.
 
+## Modelo pequeño entrenado (sin torch)
+
+Red siamesa NumPy que se entrena en tu corpus y devuelve el pasaje más relevante.
+Corre en Android porque no necesita `torch`:
+
+```bash
+./run.sh mini-train --steps 240      # crea nexus/models/mini.npz + mini.json
+./run.sh mini-train --docs 500       # usa hasta 500 pasajes
+```
+
+Con el modelo entrenado, el servidor responde preguntas de corpus (`¿quién es…?`)
+citando el pasaje. Se identifica como `mini` en `/api/status`.
+
 ## Sin motor LLM (modo arnés)
 
 Si no hay `torch` (Android) ni claves de proveedor, el servidor **sigue respondiendo**

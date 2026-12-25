@@ -12,7 +12,7 @@ if [[ "${1:-help}" == "help" || "${1:-}" == "-h" || "${1:-}" == "--help" ]]; the
   echo "  backup/restore copian y restauran memoria, documentos y configuración"
   exit 0
 fi
-case "${1:-}" in setup|data|train|serve|mcp|eval|ask|all|test|lint|bench|loadtest|backup|restore) ;; *)
+case "${1:-}" in setup|data|train|serve|mcp|mini-train|eval|ask|all|test|lint|bench|loadtest|backup|restore) ;; *)
   echo "uso: ./run.sh {setup|data|train [pasos]|serve|mcp [flags]|eval [flags]|ask 'pregunta'|all [pasos]}"
   echo "     ./run.sh {test|lint|bench|loadtest|backup|restore|help}"
   exit 2;; esac
@@ -86,6 +86,11 @@ case "${1:-help}" in
   train)
     need_all
     if [[ -n "${2:-}" ]]; then "$PYTHON" -u src/train.py --steps "$2"; else "$PYTHON" -u src/train.py; fi
+    ;;
+  mini-train)
+    need_base_deps
+    shift
+    "$PYTHON" -u scripts/mini_train.py "$@"
     ;;
   mcp)
     need_all

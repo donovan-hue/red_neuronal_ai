@@ -7,6 +7,11 @@ versionado semántico.
 
 ### Añadido
 
+- Modelo neuronal entrenado sin `torch`: red siamesa NumPy (`nexus/src/mini.py`) con
+  `./run.sh mini-train`, artefactos en `nexus/models/mini.npz` y `mini.json`, estado en
+  `/api/status` y respuestas de corpus vía `mini`.
+
+
 - Arnés determinista como respaldo del servidor y de `POST /v1/chat/completions`
   cuando no hay motor LLM: responde cálculo, porcentajes, mcm/mcd, conversiones,
   fecha y corpus, y declara el resto fuera de alcance. Estado `harness_available`.

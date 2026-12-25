@@ -52,6 +52,15 @@ def answer(question, index=None):
         value = _NOT_FOUND
     if value and value != _NOT_FOUND and not value.startswith("[error"):
         return {"answer": value, "via": "calc"}
+    try:
+        import mini as _mini
+        model = _mini.load_default()
+    except Exception:
+        model = None
+    if model is not None:
+        found = model.answer(q)
+        if found:
+            return {"answer": found["answer"], "via": "mini"}
     if index is not None and _SEARCH_QUESTION.search(q):
         try:
             found = tools.kb_search(q, index=index, k=3)

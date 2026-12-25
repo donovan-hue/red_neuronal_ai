@@ -22,6 +22,8 @@ Lo pendiente y lo no verificado está en `docs/ROADMAP.md`.
 - `src/ingest.py`: subidas con nombre saneado, límite de tamaño y extracción de
   texto, HTML y PDF (si `pypdf` está instalado).
 - `src/store.py`: auditoría con rotación, conversaciones opcionales y métricas.
+- `src/mini.py`: red siamesa NumPy entrenada en el corpus (buscador de pasajes),
+  entrenamiento en `scripts/mini_train.py` (`./run.sh mini-train`).
 - `src/harness.py`: arnés determinista que responde sin LLM (cálculo, fecha,
   corpus) cuando no hay motor disponible.
 - `src/mcp.py`: cliente MCP por stdio con lista blanca de herramientas.

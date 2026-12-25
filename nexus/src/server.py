@@ -197,8 +197,16 @@ def status():
         except (OSError, json.JSONDecodeError):
             report = None
     checkpoint = ROOT / cfg["train"]["ckpt"]
+    mini_info = None
+    if eng is None:
+        try:
+            import mini as mini_module
+            model = mini_module.load_default()
+            mini_info = model.info() if model else None
+        except Exception:
+            mini_info = None
     return {"provider": cfg.get("provider"), "engine": eng.info() if eng else None,
-            "error": _STATE["err"], "harness_available": eng is None,
+            "error": _STATE["err"], "harness_available": eng is None, "mini": mini_info,
             "docs_indexed": len(_STATE["index"]) if _STATE["index"] else 0,
             "config": {"model": cfg["model"], "agent": cfg["agent"], "rag": cfg["rag"]},
             "train": train, "eval": report,
