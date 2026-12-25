@@ -5,6 +5,11 @@ versionado semántico.
 
 ## [Unreleased] — 1.1.0
 
+### Corregido
+
+- El servidor en Android se cerraba al salir de Termux: el arranque pide
+  `termux-wake-lock`, se desengancha del shell (`disown`) y ofrece `--status` y `--fg`.
+
 ### Añadido
 
 - `nexus/scripts/set_provider.sh` y carga de `nexus/.env`: conecta Gemini, OpenAI o

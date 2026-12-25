@@ -58,6 +58,12 @@ Corre en Android porque no necesita `torch`:
 Con el modelo entrenado, el servidor responde preguntas de corpus (`¿quién es…?`)
 citando el pasaje. Se identifica como `mini` en `/api/status`.
 
+## Si el puerto deja de responder
+
+Android cierra procesos en segundo plano: instala `pkg install termux-api` y usa
+`bash nexus/scripts/serve_termux.sh` (activa wakelock). Comprueba con
+`--status`; si quieres verlo en vivo usa `--fg`. Detalle en `nexus/docs/INSTALL.md`.
+
 ## Conectar un modelo de lenguaje real
 
 Sin `torch` en el teléfono, la única forma de tener conversación abierta es un

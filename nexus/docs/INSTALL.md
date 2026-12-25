@@ -44,6 +44,21 @@ docker compose up --build -d
 
 El puerto se publica solo en `127.0.0.1:8080`.
 
+## Que el servidor no se cierre solo
+
+Android mata los procesos en segundo plano de Termux (phantom process killer) cuando
+la app deja de estar en primer plano. `serve_termux.sh` ya pide un *wakelock*:
+
+```bash
+pkg install termux-api        # comando termux-wake-lock (+ app Termux:API)
+bash nexus/scripts/serve_termux.sh          # segundo plano con wakelock
+bash nexus/scripts/serve_termux.sh --status  # puerto, motor, mini y pid
+bash nexus/scripts/serve_termux.sh --fg      # primer plano (Ctrl+C para parar)
+```
+
+Para que arranque al encender el teléfono, instala la app **Termux:Boot** y copia
+`nexus/deploy/termux-boot.sh` a `~/.termux/boot/`.
+
 ## 4. Modelo de lenguaje (opcional, recomendado)
 
 Sin `torch`, Sábado responde cálculo, fecha y corpus con el arnés y el modelo `mini`.

@@ -12,8 +12,8 @@ echo "directorio: $ROOT"
 
 if command -v pkg >/dev/null 2>&1; then
   echo "-- paquetes de Termux (python, nodejs, curl, ruff)"
-  pkg install -y python nodejs curl ruff >/dev/null 2>&1 ||
-    echo "   aviso: instala a mano 'pkg install python nodejs curl ruff'"
+  pkg install -y python nodejs curl ruff termux-api >/dev/null 2>&1 ||
+    echo "   aviso: instala a mano 'pkg install python nodejs curl ruff termux-api'"
 else
   echo "-- sin 'pkg': se asume Linux con python3"
 fi

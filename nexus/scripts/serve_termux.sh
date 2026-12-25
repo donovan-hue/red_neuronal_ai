@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# Arranca o detiene Sábado (NEXUS) en Termux, solo en 127.0.0.1.
-# Uso: bash nexus/scripts/serve_termux.sh [--stop]
+# Arranca, detiene o consulta Sábado (NEXUS) en Termux, solo en 127.0.0.1.
+# Uso: bash nexus/scripts/serve_termux.sh [--stop|--status|--fg|--no-open]
+#   --fg  ejecuta en primer plano (no lo mata Android al salir de Termux)
 set -u
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
@@ -36,10 +37,50 @@ PYEOF
   fi
 }
 
+open_browser() {
+  [ "${NO_OPEN:-0}" = "1" ] && { echo "   abre a mano: http://127.0.0.1:$PORT"; return 0; }
+  if command -v termux-open-url >/dev/null 2>&1; then
+    termux-open-url "http://127.0.0.1:$PORT" >/dev/null 2>&1 && { echo "   navegador abierto"; return 0; }
+  fi
+  if command -v am >/dev/null 2>&1; then
+    am start -a android.intent.action.VIEW -d "http://127.0.0.1:$PORT" >/dev/null 2>&1 &&
+      { echo "   navegador abierto"; return 0; }
+  fi
+  echo "   abre a mano: http://127.0.0.1:$PORT"
+}
+
+health_code() {
+  curl -s -o /dev/null -m 2 -w '%{http_code}' "http://127.0.0.1:$PORT/api/health" 2>/dev/null || echo "000"
+}
+
+NO_OPEN=0
+for arg in "$@"; do
+  [ "$arg" = "--no-open" ] && NO_OPEN=1
+done
+
+if [ "${1:-}" = "--status" ]; then
+  code="$(health_code)"
+  echo "puerto $PORT: http=$code"
+  if curl -fsS -m 2 "http://127.0.0.1:$PORT/api/status" >/dev/null 2>&1; then
+    "$PY" - <<'PYEOF'
+import json, urllib.request
+try:
+    data = json.load(urllib.request.urlopen('http://127.0.0.1:8080/api/status', timeout=5))
+    print('  motor:', data.get('engine') or 'arnés determinista')
+    print('  mini :', data.get('mini'))
+except Exception as exc:
+    print('  estado no disponible:', type(exc).__name__)
+PYEOF
+  fi
+  if [ -f "$PIDFILE" ]; then echo "  pid guardado: $(cat "$PIDFILE")"; fi
+  [ "$code" = "200" ] && exit 0 || exit 1
+fi
+
 if [ "${1:-}" = "--stop" ]; then
   echo "-- deteniendo Sábado"
   stop_servers
   rm -f "$PIDFILE"
+  command -v termux-wake-unlock >/dev/null 2>&1 && termux-wake-unlock 2>/dev/null
   exit 0
 fi
 
@@ -51,12 +92,30 @@ fi
 echo "-- deteniendo instancias previas"
 stop_servers
 
+# Android mata los procesos en segundo plano si no hay wakelock.
+if command -v termux-wake-lock >/dev/null 2>&1; then
+  termux-wake-lock 2>/dev/null && echo "   wakelock activo (evita que Android lo cierre)"
+else
+  echo "   aviso: instala termux-api para que Android no cierre el servidor"
+fi
+
+if [ "${1:-}" = "--fg" ]; then
+  echo "-- ejecutando en primer plano; Ctrl+C para detener"
+  PORT="$PORT" exec "$PY" -u nexus/src/server.py
+fi
+
 echo "-- arrancando en el puerto $PORT (solo local)"
-(PORT="$PORT" nohup "$PY" -u nexus/src/server.py >"$LOG" 2>&1 & echo $! >"$PIDFILE")
+(
+  PORT="$PORT" nohup "$PY" -u nexus/src/server.py >"$LOG" 2>&1 &
+  echo $! >"$PIDFILE"
+  disown 2>/dev/null || true
+)
 
 for _ in $(seq 1 20); do
   if curl -fsS -m 2 "http://127.0.0.1:$PORT/api/health" >/dev/null 2>&1; then
     echo "   Sábado escuchando en http://127.0.0.1:$PORT"
+    open_browser
+    echo "   estado:  bash nexus/scripts/serve_termux.sh --status"
     echo "   detener: bash nexus/scripts/serve_termux.sh --stop"
     exit 0
   fi

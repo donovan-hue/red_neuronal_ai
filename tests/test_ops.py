@@ -61,14 +61,16 @@ class InstallScriptsTests(unittest.TestCase):
 
     def test_install_script_covers_the_device_steps(self):
         text = (ROOT / "nexus" / "scripts" / "install_termux.sh").read_text(encoding="utf-8")
-        for marker in ("pkg install", "--system-site-packages", "sha256sum -c modelo.npz.sha256",
+        for marker in ("pkg install", "termux-api", "--system-site-packages", "sha256sum -c modelo.npz.sha256",
                        "unittest discover", "mini-train"):
             with self.subTest(marker=marker):
                 self.assertIn(marker, text)
 
     def test_serve_script_stops_previous_and_waits_for_health(self):
         text = (ROOT / "nexus" / "scripts" / "serve_termux.sh").read_text(encoding="utf-8")
-        for marker in ("--stop", "/api/health", "server.pid", "127.0.0.1:$PORT"):
+        for marker in ("--stop", "--status", "--fg", "--no-open", "termux-open-url",
+                       "termux-wake-lock", "disown",
+                       "/api/health", "server.pid", "127.0.0.1:$PORT"):
             with self.subTest(marker=marker):
                 self.assertIn(marker, text)
 
