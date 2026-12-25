@@ -77,6 +77,8 @@ Evidencia por bloque: `tests/`, `checklist_local/server.py --run`,
       todos los clientes al apagar.
 - [x] Pruebas de desconexión, permisos, entradas inválidas y salidas maliciosas con
       un servidor MCP falso (`tests/fixtures/mcp_echo.py`).
+- [x] Interfaz responsive (móvil, tablet, escritorio), temas claro/oscuro,
+      panel lateral y controles de administración ocultos salvo admin.
 - [x] Blindaje de exposición: loopback por defecto en los tres servidores,
       `NEXUS_ALLOW_PUBLIC` obligatorio, Docker en `127.0.0.1`, pruebas propias.
 - [x] API compatible con OpenAI (`/v1/models`, `/v1/chat/completions`, streaming

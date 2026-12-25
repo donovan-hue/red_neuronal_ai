@@ -5,6 +5,13 @@ versionado semántico.
 
 ## [Unreleased] — 1.1.0
 
+### Cambiado
+
+- Interfaz rediseñada: una columna en móvil, dos en escritorio, compositor fijo,
+  panel lateral deslizante, temas claro y oscuro, tipografía y espaciados nuevos.
+- Los controles de administración (benchmark, entrenamiento, config) solo aparecen
+  con rol admin; «Salir» solo con sesión.
+
 ### Añadido
 
 - Seguro por defecto: los servidores solo escuchan en `127.0.0.1` y exponerlos exige

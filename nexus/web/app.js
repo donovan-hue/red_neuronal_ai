@@ -20,6 +20,48 @@
   let controller = null;
   let lossCurve = [];
 
+  // ---------------------------------------------------------------- interfaz
+  const THEME_KEY = 'nexus.theme.v1';
+
+  function applyTheme(theme) {
+    const next = theme === 'light' ? 'light' : 'dark';
+    document.documentElement.dataset.theme = next;
+    const button = $('#b-theme');
+    if (button) {
+      button.textContent = next === 'light' ? '☀' : '☾';
+      button.setAttribute('aria-label', next === 'light' ? 'Cambiar a tema oscuro' : 'Cambiar a tema claro');
+    }
+    try { localStorage.setItem(THEME_KEY, next); } catch (_) { /* sin almacenamiento */ }
+  }
+
+  function initTheme() {
+    let saved = '';
+    try { saved = localStorage.getItem(THEME_KEY) || ''; } catch (_) { /* sin almacenamiento */ }
+    if (!saved && window.matchMedia) {
+      saved = window.matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark';
+    }
+    applyTheme(saved);
+  }
+
+  function setPanel(open) {
+    document.body.classList.toggle('panel-open', open);
+    $('#b-panel').setAttribute('aria-expanded', String(open));
+    $('#scrim').hidden = !open;
+  }
+
+  function applyRole(data) {
+    const admin = Boolean(data.admin_enabled);
+    document.querySelectorAll('[data-admin]').forEach(node => { node.hidden = !admin; });
+    document.querySelectorAll('[data-admin-panel]').forEach(node => { node.hidden = !admin; });
+    document.querySelectorAll('[data-auth]').forEach(node => { node.hidden = !authRole; });
+  }
+
+  function autosize() {
+    const box = $('#q');
+    box.style.height = 'auto';
+    box.style.height = Math.min(box.scrollHeight, 190) + 'px';
+  }
+
   // ---------------------------------------------------------------- utilidades
   function el(tag, className, text) {
     const node = document.createElement(tag);
@@ -148,7 +190,7 @@
     img.alt = '';
     img.width = 38; img.height = 38;
     const content = el('div', 'ai-content');
-    const note = el('div', 'note');
+    const note = el('div', 'welcome');
     note.append(
       document.createTextNode('Soy NEXUS. El motor activo y el estado del corpus aparecen arriba. '),
       document.createTextNode('Puedes preguntar, abrir la '),
@@ -313,6 +355,7 @@
 
   function renderStatus(data) {
     authRole = data.auth_role || null;
+    applyRole(data);
     const st = $('#st');
     st.textContent = '';
     const training = data.train || {};
@@ -324,7 +367,9 @@
       ['perplejidad', last.val != null ? Math.exp(last.val).toFixed(1) : '—'],
       ['documentos', String(data.docs_indexed ?? 0)],
       ['parámetros', data.engine && data.engine.params_M ? data.engine.params_M + 'M' : '—'],
-      ['tareas', Object.entries(data.tasks || {}).map(([k, v]) => k + ':' + (v.state || '?')).join(' · ') || '—']
+      ['tareas', Object.entries(data.tasks || {})
+        .filter(([, value]) => value && value.state && value.state !== 'idle')
+        .map(([name, value]) => name + ': ' + value.state).join(' · ') || 'inactivas']
     ];
     rows.forEach(([key, value]) => {
       const row = el('div', 'kv');
@@ -474,6 +519,18 @@
     });
     return button;
   }));
+
+  initTheme();
+  autosize();
+  $('#b-theme').addEventListener('click', () => {
+    applyTheme(document.documentElement.dataset.theme === 'light' ? 'dark' : 'light');
+  });
+  $('#b-panel').addEventListener('click', () => {
+    setPanel(!document.body.classList.contains('panel-open'));
+  });
+  $('#scrim').addEventListener('click', () => setPanel(false));
+  document.addEventListener('keydown', event => { if (event.key === 'Escape') setPanel(false); });
+  $('#q').addEventListener('input', autosize);
 
   $('#s').addEventListener('click', send);
   $('#stop').addEventListener('click', () => { if (controller) controller.abort(); });

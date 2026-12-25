@@ -1,72 +1,97 @@
 <!DOCTYPE html>
-<html lang="es">
+<html lang="es" data-theme="dark">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="description" content="NEXUS: agente local con herramientas, RAG y verificación.">
-<meta name="color-scheme" content="dark">
+<meta name="color-scheme" content="dark light">
+<meta name="theme-color" content="#0a0c11">
 <title>NEXUS · sistema de IA</title>
 <link rel="icon" href="/favicon.svg" type="image/svg+xml">
 <link rel="stylesheet" href="/style.css">
 </head>
 <body>
 <a class="sr-only" href="#log">Ir a la conversación</a>
-<header>
-  <img class="brand-avatar" src="/nexus-avatar.svg" alt="">
-  <h1>NEXUS<span>·</span>AI</h1>
-  <span class="pill" id="p-eng">motor: <b>—</b></span>
-  <span class="pill" id="p-docs">corpus: <b>—</b></span>
-  <span class="pill" id="p-step">entrenado: <b>—</b></span>
-  <span class="pill" id="p-eval">bench: <b>—</b></span>
-  <div class="spacer"></div>
-  <div class="actions">
-    <a class="ghost" href="/avatar-demo.html">Simulación con avatar</a>
-    <button class="g" id="b-eval" type="button">Correr benchmark</button>
-    <button class="g" id="b-train" type="button">Entrenar +300</button>
-    <button class="g" id="b-cfg" type="button">config.json</button>
-    <button class="g" id="b-export" type="button">Exportar</button>
-    <button class="g" id="b-logout" type="button">Cerrar sesión</button>
+
+<header class="topbar">
+  <button class="icon-btn only-mobile" id="b-panel" type="button"
+          aria-expanded="false" aria-controls="panel" aria-label="Abrir panel de estado">☰</button>
+
+  <div class="brand">
+    <img class="brand-avatar" src="/nexus-avatar.svg" alt="" width="34" height="34">
+    <div class="brand-text">
+      <h1>NEXUS</h1>
+      <p>asistente local verificable</p>
+    </div>
+  </div>
+
+  <div class="pills" role="list" aria-label="Estado rápido">
+    <span class="pill" role="listitem" id="p-eng">motor <b>—</b></span>
+    <span class="pill" role="listitem" id="p-docs">corpus <b>—</b></span>
+    <span class="pill hide-sm" role="listitem" id="p-step">entrenado <b>—</b></span>
+    <span class="pill hide-sm" role="listitem" id="p-eval">bench <b>—</b></span>
+  </div>
+
+  <div class="topbar-actions">
+    <button class="icon-btn" id="b-theme" type="button" aria-label="Cambiar tema claro u oscuro">☾</button>
+    <a class="btn ghost hide-sm" href="/avatar-demo.html">Avatar</a>
+    <button class="btn ghost" id="b-eval" data-admin type="button" hidden>Benchmark</button>
+    <button class="btn ghost" id="b-train" data-admin type="button" hidden>Entrenar</button>
+    <button class="btn ghost" id="b-cfg" data-admin type="button" hidden>Config</button>
+    <button class="btn ghost hide-sm" id="b-export" type="button">Exportar</button>
+    <button class="btn ghost" id="b-logout" data-auth type="button" hidden>Salir</button>
   </div>
 </header>
-<main>
-  <div class="card chat-card">
+
+<main class="layout">
+  <section class="chat" aria-label="Conversación con NEXUS">
     <div id="log" role="log" aria-live="polite" aria-label="Conversación con NEXUS" tabindex="0"></div>
-    <div class="ex" id="ex" aria-label="Ejemplos de preguntas"></div>
-    <div class="statusline" id="statusline" role="status" aria-live="polite"></div>
-    <footer>
-      <label class="sr-only" for="q">Escribe tu pregunta</label>
-      <textarea id="q" rows="2" placeholder="Ej.: halla el mcm de 84 y 126, y después convierte 7 km a cm"
-                aria-describedby="hint" autocomplete="off"></textarea>
-      <button id="s" type="button">Enviar</button>
-      <button class="g" id="stop" type="button" disabled>Detener</button>
-      <button class="g" id="r" type="button">Limpiar</button>
-    </footer>
-    <p class="note pad" id="hint">Enter envía · Shift+Enter salto de línea · el historial de esta sesión se guarda en tu navegador.</p>
-  </div>
-  <aside>
-    <div class="card"><section>
+
+    <div class="composer-wrap">
+      <div class="ex" id="ex" aria-label="Ejemplos de preguntas"></div>
+      <div class="statusline" id="statusline" role="status" aria-live="polite"></div>
+      <div class="composer">
+        <label class="sr-only" for="q">Escribe tu pregunta</label>
+        <textarea id="q" rows="1" placeholder="Escribe tu pregunta…"
+                  aria-describedby="hint" autocomplete="off" enterkeyhint="send"></textarea>
+        <div class="composer-actions">
+          <button class="btn primary" id="s" type="button">Enviar</button>
+          <button class="btn ghost" id="stop" type="button" disabled>Detener</button>
+          <button class="icon-btn" id="r" type="button" aria-label="Limpiar conversación">⟲</button>
+        </div>
+      </div>
+      <p class="hint" id="hint">Enter envía · Shift+Enter salto de línea · el historial vive solo en tu navegador.</p>
+    </div>
+  </section>
+
+  <aside class="panel" id="panel" aria-label="Estado del sistema">
+    <section class="card">
       <h2>Estado del modelo</h2>
       <div id="st"></div>
       <canvas id="loss" width="640" height="150" aria-label="Curva de pérdida de validación"></canvas>
-      <div class="note">Curva de pérdida en validación del último entrenamiento.</div>
-    </section></div>
-    <div class="card"><section>
+      <p class="note">Curva de pérdida en validación del último entrenamiento.</p>
+    </section>
+
+    <section class="card" data-admin-panel hidden>
       <h2>Benchmark nexus-bench-v1</h2>
-      <div id="ev"><div class="note">Sin ejecutar. Pulsa «Correr benchmark».</div></div>
-    </section></div>
-    <div class="card"><section>
+      <div id="ev"><p class="note">Sin ejecutar. Pulsa «Benchmark».</p></div>
+    </section>
+
+    <section class="card">
       <h2>Cómo piensa</h2>
-      <div class="note">
-        1. <b>Plan</b>: clasifica la tarea (calcular / buscar / deducir).<br>
-        2. <b>Acción</b>: delega la aritmética a la calculadora; Python está deshabilitado.<br>
-        3. <b>Observación</b>: lee el resultado real, no lo inventa.<br>
-        4. <b>Autoconsistencia</b>: muestras múltiples y voto.<br>
-        5. <b>Verificador</b>: un pase crítico que puede forzar una corrección.<br>
-        6. <b>Memoria</b>: el chat usa memoria temporal aislada por solicitud.
-      </div>
-    </section></div>
+      <ol class="steps note">
+        <li><b>Plan</b>: clasifica la tarea (calcular, buscar, deducir).</li>
+        <li><b>Acción</b>: delega la aritmética a la calculadora; Python está deshabilitado.</li>
+        <li><b>Observación</b>: lee el resultado real, no lo inventa.</li>
+        <li><b>Autoconsistencia</b>: varias muestras y voto.</li>
+        <li><b>Verificador</b>: un pase crítico que puede corregir.</li>
+        <li><b>Memoria</b>: aislada por solicitud, nunca compartida.</li>
+      </ol>
+    </section>
   </aside>
 </main>
+
+<div class="scrim" id="scrim" hidden></div>
 <script src="/app.js" defer></script>
 </body>
 </html>

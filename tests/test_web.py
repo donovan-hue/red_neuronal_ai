@@ -77,6 +77,36 @@ class WebContractTests(unittest.TestCase):
         self.assertIn("textContent", app)
         self.assertIn("event.type === 'error'", app)
 
+    def test_layout_is_responsive_and_has_two_themes(self):
+        css = (WEB / "style.css").read_text(encoding="utf-8")
+        for marker in ("@media (max-width: 900px)", "@media (min-width: 901px)",
+                       "100dvh", "env(safe-area-inset-bottom)", "position: sticky",
+                       "prefers-reduced-motion", 'html[data-theme="light"]'):
+            with self.subTest(marker=marker):
+                self.assertIn(marker, css)
+
+    def test_admin_controls_are_hidden_by_default(self):
+        html = (WEB / "index.html").read_text(encoding="utf-8")
+        for control in ("b-eval", "b-train", "b-cfg"):
+            with self.subTest(control=control):
+                self.assertRegex(html, r'id="%s"[^>]*data-admin[^>]*hidden' % control)
+        self.assertRegex(html, r'id="b-logout"[^>]*data-auth[^>]*hidden')
+        self.assertRegex(html, r'data-admin-panel[^>]*hidden')
+        app = (WEB / "app.js").read_text(encoding="utf-8")
+        for marker in ("[data-admin]", "applyRole", "admin_enabled", "[data-auth]"):
+            with self.subTest(marker=marker):
+                self.assertIn(marker, app)
+
+    def test_theme_toggle_and_mobile_drawer(self):
+        html = (WEB / "index.html").read_text(encoding="utf-8")
+        for control in ("b-theme", "b-panel", "scrim"):
+            with self.subTest(control=control):
+                self.assertIn('id="%s"' % control, html)
+        app = (WEB / "app.js").read_text(encoding="utf-8")
+        for marker in ("nexus.theme.v1", "panel-open", "aria-expanded", "autosize"):
+            with self.subTest(marker=marker):
+                self.assertIn(marker, app)
+
     def test_favicon_and_styles_exist(self):
         self.assertTrue((WEB / "favicon.svg").is_file())
         css = (WEB / "style.css").read_text(encoding="utf-8")
