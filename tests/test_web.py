@@ -42,6 +42,10 @@ class WebContractTests(unittest.TestCase):
         self.assertNotIn("innerHTML", app)
         self.assertIn("sessionStorage.removeItem", app)
 
+    def test_interface_assets_revalidate_immediately(self):
+        source = (ROOT / "nexus" / "src" / "server.py").read_text(encoding="utf-8")
+        self.assertIn('cache=("no-cache" if suffix in (".html", ".css", ".js", ".svg")', source)
+
     def test_csp_is_strict(self):
         headers = server._security_headers(server.Handler)
         csp = headers["Content-Security-Policy"]

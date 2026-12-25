@@ -553,7 +553,8 @@ class Handler(BaseHTTPRequestHandler):
                 return
             self._send(200, data, content_type,
                        extra={"ETag": etag, "Vary": "Accept-Encoding"},
-                       cache="public, max-age=300", compressible=True)
+                       cache=("no-cache" if suffix in (".html", ".css", ".js", ".svg") else "public, max-age=300"),
+                       compressible=True)
         else:
             self._error(404, "404")
 

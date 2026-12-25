@@ -1,5 +1,6 @@
 import io
 import json
+import subprocess
 import sys
 import tarfile
 import threading
@@ -14,6 +15,35 @@ sys.path.insert(0, str(ROOT / "nexus" / "scripts"))
 import backup
 import loadtest
 import restore
+
+
+class InstallScriptsTests(unittest.TestCase):
+    def test_install_and_serve_scripts_are_valid_bash(self):
+        for name in ("install_termux.sh", "serve_termux.sh", "verify_termux.sh"):
+            with self.subTest(script=name):
+                path = ROOT / "nexus" / "scripts" / name
+                self.assertTrue(path.is_file())
+                result = subprocess.run(["bash", "-n", str(path)], capture_output=True, text=True)
+                self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_install_script_covers_the_device_steps(self):
+        text = (ROOT / "nexus" / "scripts" / "install_termux.sh").read_text(encoding="utf-8")
+        for marker in ("pkg install", "--system-site-packages", "sha256sum -c modelo.npz.sha256",
+                       "unittest discover", "mini-train"):
+            with self.subTest(marker=marker):
+                self.assertIn(marker, text)
+
+    def test_serve_script_stops_previous_and_waits_for_health(self):
+        text = (ROOT / "nexus" / "scripts" / "serve_termux.sh").read_text(encoding="utf-8")
+        for marker in ("--stop", "/api/health", "server.pid", "127.0.0.1:$PORT"):
+            with self.subTest(marker=marker):
+                self.assertIn(marker, text)
+
+    def test_install_docs_exist_for_three_paths(self):
+        doc = (ROOT / "nexus" / "docs" / "INSTALL.md").read_text(encoding="utf-8")
+        for marker in ("Termux", "Linux", "Docker", "verify_termux.sh"):
+            with self.subTest(marker=marker):
+                self.assertIn(marker, doc)
 
 
 class OpsScriptsTests(unittest.TestCase):

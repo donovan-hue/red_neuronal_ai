@@ -77,6 +77,8 @@ Evidencia por bloque: `tests/`, `checklist_local/server.py --run`,
       todos los clientes al apagar.
 - [x] Pruebas de desconexión, permisos, entradas inválidas y salidas maliciosas con
       un servidor MCP falso (`tests/fixtures/mcp_echo.py`).
+- [x] Instalación de un solo paso en Termux (`install_termux.sh`,
+      `serve_termux.sh`, `docs/INSTALL.md`).
 - [x] Motor entrenado sin torch: red siamesa NumPy (`./run.sh mini-train`) que
       responde con el pasaje más relevante del corpus.
 - [x] Sin motor LLM el servidor responde con el arnés determinista y la UI lo

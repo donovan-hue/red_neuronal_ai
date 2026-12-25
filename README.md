@@ -23,6 +23,15 @@ python nexus_single.py selftest           # 84/84
 python checklist_local/server.py --run    # panel local
 ```
 
+## Instalar
+
+- **Teléfono (Termux):** `bash nexus/scripts/install_termux.sh` y luego
+  `bash nexus/scripts/serve_termux.sh`.
+- **Linux:** `.venv/bin/pip install -r requirements.txt && ./run.sh serve`.
+- **Docker:** `docker compose up --build -d` (publica solo en `127.0.0.1`).
+
+Detalle y comprobaciones: [`nexus/docs/INSTALL.md`](nexus/docs/INSTALL.md).
+
 ## Demostrador clásico
 
 ```bash

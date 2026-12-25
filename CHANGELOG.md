@@ -16,6 +16,14 @@ versionado semántico.
   cuando no hay motor LLM: responde cálculo, porcentajes, mcm/mcd, conversiones,
   fecha y corpus, y declara el resto fuera de alcance. Estado `harness_available`.
 
+### Añadido
+
+- Instalación para el teléfono: `nexus/scripts/install_termux.sh` y
+  `nexus/scripts/serve_termux.sh` (arranque/detención con espera de `/api/health`),
+  más `nexus/docs/INSTALL.md` para Termux, Linux y Docker.
+- Los estáticos de la interfaz (`html`, `css`, `js`, `svg`) se sirven con
+  `Cache-Control: no-cache`, así una actualización se ve sin borrar caché.
+
 ### Cambiado
 
 - Nombre visible del asistente: **Sábado** (interfaz, título y exportación). Los
