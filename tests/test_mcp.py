@@ -75,6 +75,25 @@ class MCPTests(unittest.TestCase):
             for item in clients:
                 item.close()
 
+    def test_attach_multiple_servers_with_distinct_allow_lists(self):
+        registry = tools.build_registry({}, index=None, memory=None)
+        base = {"command": sys.executable, "args": [str(FIXTURE)], "timeout": 15}
+        cfg = {"mcp": {"enabled": True, "servers": {
+            "uno": dict(base, allow_tools=["echo"]),
+            "dos": dict(base, allow_tools=["slow"]),
+        }}}
+        clients = mcp.attach(registry, cfg)
+        try:
+            self.assertIn("mcp_uno_echo", registry)
+            self.assertIn("mcp_dos_slow", registry)
+            self.assertNotIn("mcp_uno_slow", registry)
+            self.assertNotIn("mcp_dos_echo", registry)
+            self.assertEqual(tools.call_tool(registry, "mcp_uno_echo", {"text": "a"}), "eco:a")
+            self.assertEqual(len(clients), 2)
+        finally:
+            for item in clients:
+                item.close()
+
     def test_attach_is_disabled_by_default(self):
         registry = {}
         self.assertEqual(mcp.attach(registry, {"mcp": {"enabled": False}}), [])
