@@ -175,6 +175,16 @@ class SingleFileTests(unittest.TestCase):
     def test_natural_language_numeric_answer(self):
         self.assertEqual(nexus_single.calc_nl("Halla el mcm de 84 y 126"), "252")
 
+    def test_demo_script_has_no_invalid_python_escapes(self):
+        # El JS va dentro de una cadena de Python: sin \d ni \b, para que
+        # Python 3.12+ no emita SyntaxWarning y el navegador reciba el regex real.
+        script = nexus_single.HTML.split("<script>", 1)[1].split("</script>", 1)[0]
+        self.assertNotIn("\\d", script)
+        self.assertNotIn("\\b", script)
+        self.assertIn("/[0-9]+/g", script)
+        self.assertIn("q.includes('mcm')", script)
+        self.assertIn("q.includes('mcd')", script)
+
     def test_generated_html_renders_messages_as_text_and_stays_local(self):
         self.assertIn("bubble.textContent=text", nexus_single.HTML)
         self.assertIn("addMessage('user',value)", nexus_single.HTML)
