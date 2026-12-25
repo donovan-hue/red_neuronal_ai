@@ -63,6 +63,12 @@ class ModelTests(unittest.TestCase):
             loaded = RedNeuronal.cargar(str(filename))
             self.assertTrue((before == loaded.forward(sample)).all())
 
+    def test_committed_checkpoint_matches_published_hash(self):
+        import hashlib
+        digest = hashlib.sha256((ROOT / "modelo.npz").read_bytes()).hexdigest()
+        expected = (ROOT / "modelo.npz.sha256").read_text(encoding="utf-8").split()[0]
+        self.assertEqual(digest, expected)
+
     def test_committed_checkpoint_is_loadable(self):
         model = RedNeuronal.cargar(str(ROOT / "modelo.npz"))
         values = model.forward([[0, 0], [0, 1], [1, 0], [1, 1]]).round().ravel().tolist()
@@ -86,9 +92,10 @@ class ApiTests(unittest.TestCase):
                     response = self.client.post("/entrenar", json=body)
                     self.assertEqual(response.status_code, 401)
                     self.assertNotIn("profundidad", response.get_json()["error"])
-            response = self.client.post("/entrenar", json={"X": [[0, 1]], "y": [1]},
+            # Con token, una petición inválida llega a la validación (400), nunca a 401.
+            response = self.client.post("/entrenar", json={"X": [[0, 1]], "y": [1], "epochs": 0},
                                         headers={"X-API-Train-Token": "secreto"})
-            self.assertNotEqual(response.status_code, 401)
+            self.assertEqual(response.status_code, 400)
         with patch.dict(os.environ, {"API_TRAIN_TOKEN": ""}, clear=False):
             response = self.client.post("/entrenar", json={})
             self.assertEqual(response.status_code, 503)
