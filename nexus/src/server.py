@@ -231,7 +231,15 @@ def status():
             mini_info = model.info() if model else None
         except Exception:
             mini_info = None
+    local_url = os.environ.get("NEXUS_LOCAL_URL",
+                               (cfg.get("providers") or {}).get("local_llm", {}).get("base_url", ""))
+    try:
+        import engine as engine_module
+        local_up = engine_module.local_server_reachable(local_url) if local_url else False
+    except Exception:
+        local_up = False
     return {"provider": cfg.get("provider"), "engine": eng.info() if eng else None,
+            "local_model": {"url": local_url, "reachable": local_up},
             "error": _STATE["err"], "harness_available": eng is None, "mini": mini_info,
             "docs_indexed": len(_STATE["index"]) if _STATE["index"] else 0,
             "config": {"model": cfg["model"], "agent": cfg["agent"], "rag": cfg["rag"]},

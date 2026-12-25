@@ -100,6 +100,13 @@ class ServerApiTests(unittest.TestCase):
         self.assertEqual(status, 200)
         self.assertIn("image/svg", headers["Content-Type"])
 
+    def test_status_reports_local_model_probe(self):
+        status, _, body = self.request("GET", "/api/status")
+        self.assertEqual(status, 200)
+        payload = json.loads(body) if isinstance(body, (bytes, str)) else body
+        self.assertIn("local_model", payload)
+        self.assertIn("reachable", payload["local_model"])
+
     def test_service_worker_and_manifest_are_served(self):
         status, headers, _ = self.request("GET", "/manifest.webmanifest")
         self.assertEqual(status, 200)
