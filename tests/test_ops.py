@@ -85,11 +85,18 @@ class InstallScriptsTests(unittest.TestCase):
 
     def test_serve_script_stops_previous_and_waits_for_health(self):
         text = (ROOT / "nexus" / "scripts" / "serve_termux.sh").read_text(encoding="utf-8")
-        for marker in ("--stop", "--status", "--fg", "--no-open", "--open-only", "termux-open-url",
+        for marker in ("--stop", "--status", "--fg", "--no-open", "--open-only",
+                       "set_local_model.sh", "8081", "termux-open-url",
                        "termux-wake-lock", "disown",
                        "/api/health", "server.pid", "127.0.0.1:$PORT"):
             with self.subTest(marker=marker):
                 self.assertIn(marker, text)
+
+    def test_local_model_start_mode_never_downloads(self):
+        text = (ROOT / "nexus" / "scripts" / "set_local_model.sh").read_text(encoding="utf-8")
+        self.assertIn('"--start"', text)
+        self.assertIn('START_ONLY', text)
+        self.assertIn('if [ "$START_ONLY" = "0" ]', text)
 
     def test_engine_checker_gives_a_verdict(self):
         text = (ROOT / "nexus" / "scripts" / "test_engine.sh").read_text(encoding="utf-8")

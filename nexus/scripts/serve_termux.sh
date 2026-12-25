@@ -102,6 +102,16 @@ fi
 echo "-- deteniendo instancias previas"
 stop_servers
 
+# El modelo del teléfono es otro servicio (:8081): se levanta aquí si hace falta,
+# para que un solo comando deje todo funcionando.
+MODELS_DIR="$HOME/models"
+if ! curl -fsS -m 1 http://127.0.0.1:8081/v1/models >/dev/null 2>&1; then
+  if command -v llama-server >/dev/null 2>&1 && ls "$MODELS_DIR"/*.gguf >/dev/null 2>&1; then
+    echo "-- levantando el modelo del teléfono (puerto 8081)"
+    bash "$ROOT/nexus/scripts/set_local_model.sh" --start | sed 's/^/   /'
+  fi
+fi
+
 # Android mata los procesos en segundo plano si no hay wakelock.
 if command -v termux-wake-lock >/dev/null 2>&1; then
   termux-wake-lock 2>/dev/null && echo "   wakelock activo (evita que Android lo cierre)"

@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Modelo de lenguaje real dentro del teléfono con llama.cpp (sin claves, sin nube).
-# Uso: bash nexus/scripts/set_local_model.sh [--small|--large|--status|--stop]
+# Uso: bash nexus/scripts/set_local_model.sh [--small|--large|--start|--status|--stop]
+#   --start  arranca el modelo ya descargado (sin bajar nada)
 #   (sin opción) Qwen2.5 1.5B ~1 GB · --small 0.5B ~0.4 GB · --large 3B ~1.9 GB
 set -u
 
@@ -35,6 +36,22 @@ if [ "${1:-}" = "--stop" ]; then
 fi
 
 NEED_MB=1300
+START_ONLY=0
+if [ "${1:-}" = "--start" ]; then
+  START_ONLY=1
+  # Reutiliza el modelo más reciente que ya esté descargado.
+  newest="$(ls -t "$MODEL_DIR"/*.gguf 2>/dev/null | head -1)"
+  if [ -z "$newest" ]; then
+    echo "no hay ningún modelo descargado en $MODEL_DIR"
+    echo "descarga uno con: bash nexus/scripts/set_local_model.sh [--small|--large]"
+    exit 1
+  fi
+  MODEL="$newest"
+  case "$(basename "$MODEL")" in
+    *3b*) NEED_MB=2600 ;;
+    *0.5b*) NEED_MB=800 ;;
+  esac
+fi
 if [ "${1:-}" = "--small" ]; then
   MODEL="$MODEL_DIR/qwen2.5-0.5b-instruct-q4_k_m.gguf"
   URL="https://huggingface.co/Qwen/Qwen2.5-0.5B-Instruct-GGUF/resolve/main/qwen2.5-0.5b-instruct-q4_k_m.gguf"
@@ -46,6 +63,11 @@ elif [ "${1:-}" = "--large" ]; then
 fi
 
 echo "== Modelo de lenguaje dentro del teléfono =="
+
+if [ "$START_ONLY" = "1" ] && ! command -v llama-server >/dev/null 2>&1; then
+  echo "FALLA: falta llama-server; instálalo con: pkg install llama-cpp"
+  exit 2
+fi
 
 if ! command -v llama-server >/dev/null 2>&1; then
   echo "-- instalando llama.cpp"
@@ -70,7 +92,7 @@ if [ -n "${free_mb:-}" ] && [ "$free_mb" -lt 1500 ]; then
   exit 2
 fi
 
-if [ ! -s "$MODEL" ]; then
+if [ "$START_ONLY" = "0" ] && [ ! -s "$MODEL" ]; then
   echo "-- descargando $(basename "$MODEL") (puede tardar varios minutos)"
   if ! curl -L --fail --progress-bar -C - -o "$MODEL" "$URL"; then
     rm -f "$MODEL"
@@ -83,6 +105,11 @@ ram_mb=$(awk '/MemTotal/ {print int($2/1024)}' /proc/meminfo 2>/dev/null || echo
 if [ "${ram_mb:-0}" -gt 0 ] && [ "$ram_mb" -lt "$NEED_MB" ]; then
   echo "   AVISO: el teléfono tiene ${ram_mb} MB de RAM y este modelo pide ~${NEED_MB} MB."
   echo "          Si va lento o Android lo cierra, usa --small (0.5B)."
+fi
+
+if alive; then
+  echo "   ya estaba arriba en $BASE"
+  exit 0
 fi
 
 echo "-- arrancando llama-server en $BASE"
