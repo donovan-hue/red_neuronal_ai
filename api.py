@@ -131,6 +131,12 @@ def predecir_lote():
 @app.post('/entrenar')
 def entrenar():
     global model
+    # La autenticación va primero: no se parsea ni valida el cuerpo sin token.
+    expected = os.environ.get("API_TRAIN_TOKEN", "")
+    if not expected:
+        return jsonify({'error': 'entrenamiento deshabilitado: configura API_TRAIN_TOKEN'}), 503
+    if not hmac.compare_digest(request.headers.get("X-API-Train-Token", ""), expected):
+        return jsonify({'error': 'token de entrenamiento inválido'}), 401
     data = _json_object()
     if data is None:
         return jsonify({'error': 'Se esperaba un objeto JSON'}), 400
@@ -164,11 +170,6 @@ def entrenar():
     if patience is not None and (isinstance(patience, bool) or not isinstance(patience, int)
                                  or not 1 <= patience <= epochs or validation_data is None):
         return jsonify({'error': 'patience requiere validación y debe estar entre 1 y epochs'}), 400
-    expected = os.environ.get("API_TRAIN_TOKEN", "")
-    if not expected:
-        return jsonify({'error': 'entrenamiento deshabilitado: configura API_TRAIN_TOKEN'}), 503
-    if not hmac.compare_digest(request.headers.get("X-API-Train-Token", ""), expected):
-        return jsonify({'error': 'token de entrenamiento inválido'}), 401
     if not _training_lock.acquire(blocking=False):
         return jsonify({'error': 'Ya hay un entrenamiento en curso'}), 409
     try:

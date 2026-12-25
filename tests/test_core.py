@@ -79,9 +79,26 @@ class ApiTests(unittest.TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.json["entrada"], [0.0, 1.0])
 
+    def test_training_rejects_before_reading_body(self):
+        with patch.dict(os.environ, {"API_TRAIN_TOKEN": "secreto"}):
+            for body in ({}, {"X": [[0, 1]], "y": [1]}, {"X": "no-es-matriz"}):
+                with self.subTest(body=body):
+                    response = self.client.post("/entrenar", json=body)
+                    self.assertEqual(response.status_code, 401)
+                    self.assertNotIn("profundidad", response.get_json()["error"])
+            response = self.client.post("/entrenar", json={"X": [[0, 1]], "y": [1]},
+                                        headers={"X-API-Train-Token": "secreto"})
+            self.assertNotEqual(response.status_code, 401)
+        with patch.dict(os.environ, {"API_TRAIN_TOKEN": ""}, clear=False):
+            response = self.client.post("/entrenar", json={})
+            self.assertEqual(response.status_code, 503)
+
     def test_invalid_training_requests_are_rejected(self):
-        missing = self.client.post("/entrenar", json={"X": [[0, 0]], "y": [0], "epochs": 0})
-        malformed = self.client.post("/entrenar", json={"X": [[0]], "y": [0]})
+        headers = {"X-API-Train-Token": "secreto"}
+        with patch.dict(os.environ, {"API_TRAIN_TOKEN": "secreto"}):
+            missing = self.client.post("/entrenar", json={"X": [[0, 0]], "y": [0], "epochs": 0},
+                                       headers=headers)
+            malformed = self.client.post("/entrenar", json={"X": [[0]], "y": [0]}, headers=headers)
         self.assertEqual(missing.status_code, 400)
         self.assertEqual(malformed.status_code, 400)
 
