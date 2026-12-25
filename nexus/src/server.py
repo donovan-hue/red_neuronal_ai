@@ -835,7 +835,8 @@ class Handler(BaseHTTPRequestHandler):
             local = harness.answer(q, _STATE.get("index"))
             if local is None:
                 return self._openai_error(
-                    503, "sin motor de lenguaje: hace falta torch o un proveedor configurado",
+                    503, "sin motor de lenguaje: ejecuta set_local_model (modelo en el "
+                         "teléfono) o set_provider (clave), y vuelve a intentar",
                     "service_unavailable")
             prompt_tokens = _estimate_tokens(q)
             completion_tokens = _estimate_tokens(local["answer"])

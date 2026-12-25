@@ -58,6 +58,15 @@ Corre en Android porque no necesita `torch`:
 Con el modelo entrenado, el servidor responde preguntas de corpus (`¿quién es…?`)
 citando el pasaje. Se identifica como `mini` en `/api/status`.
 
+## Usarlo desde otro proyecto
+
+Sábado expone una API compatible con OpenAI y un servidor MCP. Guía completa en
+`nexus/docs/INTEGRACION.md`; ejemplo ejecutable en `nexus/examples/cliente_sabado.py`.
+
+```bash
+python3 nexus/examples/cliente_sabado.py "escribe un guion de 30 segundos"
+```
+
 ## Modo desarrollo
 
 ```bash

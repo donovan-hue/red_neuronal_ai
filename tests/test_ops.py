@@ -50,6 +50,20 @@ class ProviderConfigTests(unittest.TestCase):
                 self.assertIn(marker, text)
 
 
+class IntegrationAssetsTests(unittest.TestCase):
+    def test_example_client_exists_and_streams(self):
+        path = ROOT / "nexus" / "examples" / "cliente_sabado.py"
+        self.assertTrue(path.is_file())
+        text = path.read_text(encoding="utf-8")
+        for marker in ("/v1/chat/completions", "stream", "X-Nexus-Api-Token", "[DONE]"):
+            self.assertIn(marker, text)
+
+    def test_integration_docs_cover_the_three_paths(self):
+        text = (ROOT / "nexus" / "docs" / "INTEGRACION.md").read_text(encoding="utf-8")
+        for marker in ("/v1/chat/completions", "mcp_server.py", "allow_tools",
+                       "NEXUS_API_TOKEN", "KRONOS_MCP", "No verificado"):
+            self.assertIn(marker, text)
+
 class CiDockerTests(unittest.TestCase):
     def test_container_binds_publicly_but_publishes_on_loopback(self):
         workflow = (ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
