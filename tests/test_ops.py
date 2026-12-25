@@ -57,6 +57,14 @@ class CiDockerTests(unittest.TestCase):
         self.assertIn("NEXUS_ALLOW_PUBLIC=1", workflow)
         self.assertIn("-p 127.0.0.1:8080:8080", workflow)
 
+    def test_no_conditionally_skipped_jobs_in_ci(self):
+        workflow = (ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
+        self.assertNotIn("Modelo PyTorch", workflow)
+        self.assertNotIn("if: github.event_name", workflow)
+        nightly = (ROOT / ".github" / "workflows" / "nightly.yml").read_text(encoding="utf-8")
+        self.assertIn("schedule", nightly)
+        self.assertIn("bench.py", nightly)
+
 class InstallScriptsTests(unittest.TestCase):
     def test_install_and_serve_scripts_are_valid_bash(self):
         for name in ("install_termux.sh", "install_home.sh", "serve_termux.sh",

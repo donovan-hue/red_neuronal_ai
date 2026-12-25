@@ -131,19 +131,3 @@ jobs:
           curl -fsS http://127.0.0.1:8080/api/health
           docker rm -f nexus-ci
           [ "$ok" = "1" ] || { echo "el contenedor no respondió en /api/health"; exit 1; }
-
-  model:
-    name: Modelo PyTorch (no bloqueante)
-    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
-    runs-on: ubuntu-latest
-    continue-on-error: true
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
-        with:
-          python-version: "3.12"
-      - run: python -m pip install -r nexus/requirements.txt
-      - name: Pruebas del modelo e importación del motor
-        run: |
-          python -m unittest discover -s tests -v
-          python nexus/scripts/bench.py --json
