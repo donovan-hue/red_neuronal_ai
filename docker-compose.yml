@@ -3,11 +3,14 @@ services:
     build: .
     image: nexus:local
     ports:
-      - "8080:8080"
+      # Solo accesible desde este equipo; para publicarlo usa un proxy con TLS.
+      - "127.0.0.1:8080:8080"
     environment:
       # Define estos valores en un .env local; nunca los publiques.
       NEXUS_ADMIN_TOKEN: "${NEXUS_ADMIN_TOKEN:-}"
       NEXUS_API_TOKEN: "${NEXUS_API_TOKEN:-}"
+      NEXUS_HOST: "0.0.0.0"
+      NEXUS_ALLOW_PUBLIC: "1"
       NEXUS_MEMORY_DB: "/app/state/memory.sqlite"
       NEXUS_CONVERSATION_DB: "/app/state/conversations.sqlite"
     volumes:

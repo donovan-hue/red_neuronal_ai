@@ -598,6 +598,16 @@ class H(BaseHTTPRequestHandler):
         else:
             self._w(404, {"e": 404})
 
+def bind_host():
+    """Loopback por defecto; para exponerlo hay que pedirlo de forma explícita."""
+    host = os.environ.get("NEXUS_HOST", "127.0.0.1")
+    if host.strip().lower() in ("127.0.0.1", "::1", "localhost"):
+        return host
+    if os.environ.get("NEXUS_ALLOW_PUBLIC") != "1":
+        raise SystemExit("NEXUS_HOST no es loopback: define NEXUS_ALLOW_PUBLIC=1 si es intencional")
+    return host
+
+
 def main():
     cmd = sys.argv[1] if len(sys.argv) > 1 else "help"
     port = int(sys.argv[2]) if len(sys.argv) > 2 and sys.argv[2].isdigit() else int(os.environ.get("PORT", 8080))
@@ -605,7 +615,9 @@ def main():
         H.idx = BM25(load_chunks())
         print(f"NEXUS single-file en :{port} | {len(H.idx.docs)} fragmentos | "
               f"{'LLM frontier' if llm_available else 'arnes determinista'}", flush=True)
-        host = os.environ.get("NEXUS_HOST", "127.0.0.1")
+        host = bind_host()
+        scope = "solo local" if host.strip().lower() in ("127.0.0.1", "::1", "localhost") else "ACCESIBLE DESDE LA RED"
+        print(f"escuchando en http://{host}:{port} ({scope})", flush=True)
         ThreadingHTTPServer((host, port), H).serve_forever()
     elif cmd == "ask":
         H.idx = H.idx or BM25(load_chunks())

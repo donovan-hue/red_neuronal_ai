@@ -32,6 +32,15 @@ El checkpoint NPZ se carga con `allow_pickle=False`. No se admiten checkpoints p
 
 API: `POST /predecir` (requiere `x1` y `x2`), `POST /entrenar` y `GET /health`. Los cuerpos JSON se validan y el entrenamiento tiene límites de tamaño. `POST /entrenar` requiere `API_TRAIN_TOKEN` y el header `X-API-Train-Token`.
 
+## Seguridad al ejecutar
+
+- Todo escucha en `127.0.0.1` por defecto: no queda visible en la red ni en internet.
+- Para exponerlo hace falta `NEXUS_HOST` **y** `NEXUS_ALLOW_PUBLIC=1`; sin eso el
+  arranque se detiene con un error claro.
+- Sin claves de proveedor no sale tráfico: motor, RAG, herramientas y MCP son locales.
+- Despliegue público: Caddy con TLS + autenticación + `NEXUS_PRIVATE_MODE=1`
+  (`nexus/docs/SECURITY.md` y `nexus/docs/DEPLOY.md`).
+
 ## NEXUS
 
 ```bash

@@ -108,7 +108,19 @@ if [ "$QUICK" = "0" ]; then
     skp "servidor: falta curl o el intérprete"
   fi
 
-  echo "== 7. servidor MCP propio =="
+  echo "== 7. exposición a la red =="
+  if [ -x "$PY" ]; then
+    if NEXUS_ALLOW_PUBLIC= "$PY" -c "import sys; sys.path.insert(0, 'nexus/src'); import server; \
+server.server_address({'server': {'host': '0.0.0.0', 'port': 1}})" >/dev/null 2>&1; then
+      bad "acepta escuchar en 0.0.0.0 sin permiso"
+    else
+      pass "bind público bloqueado por defecto"
+    fi
+  else
+    skp "exposición: falta el intérprete"
+  fi
+
+  echo "== 8. servidor MCP propio =="
   if [ -x "$PY" ] && [ -f nexus/src/mcp_server.py ]; then
     mout=$(printf '%s\n%s\n' '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}' \
       '{"jsonrpc":"2.0","id":2,"method":"tools/list"}' |
@@ -122,7 +134,7 @@ if [ "$QUICK" = "0" ]; then
     skp "servidor MCP propio no disponible"
   fi
 
-  echo "== 8. cliente MCP KRONOS (opcional) =="
+  echo "== 9. cliente MCP KRONOS (opcional) =="
   kmcp="$HOME/PROYECTOS/KRONOS/kronos-mcp"
   if [ -f "$kmcp/dist/index.js" ] && command -v node >/dev/null 2>&1 && [ -x "$PY" ]; then
     if "$PY" - "$kmcp" >"$LOGDIR/verify-mcp.log" 2>&1 <<'PYEOF'

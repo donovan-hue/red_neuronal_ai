@@ -3,6 +3,25 @@
 NEXUS es un prototipo y no debe exponerse públicamente sin una revisión del
 entorno, HTTPS, controles de acceso y límites de gasto compartidos.
 
+## Ejecución segura por defecto
+
+- Los tres servidores (`nexus/src/server.py`, `nexus_single.py`, `api.py`) escuchan
+  en `127.0.0.1`. Para exponerlos hay que definir `NEXUS_HOST` **y**
+  `NEXUS_ALLOW_PUBLIC=1`; sin esa variable el arranque se detiene con un error.
+- Con `NEXUS_PRIVATE_MODE=1` la dirección se fuerza a `127.0.0.1` y se exige
+  `NEXUS_AUTH_FILE` con al menos un usuario.
+- `docker-compose.yml` publica el puerto solo en `127.0.0.1`; el contenedor escucha
+  en `0.0.0.0` porque así funciona dentro de su red aislada.
+- Sin claves de proveedor no sale tráfico a internet: el motor local, el RAG y las
+  herramientas son locales. Si configuras un proveedor, el prompt viaja a ese
+  proveedor.
+- El servidor MCP (`nexus/src/mcp_server.py`) usa solo `stdio`: no abre puertos.
+- La herramienta `python` está deshabilitada y las herramientas MCP se registran con
+  lista blanca y la etiqueta `[MCP no confiable]`.
+- El uso indebido (scraping abusivo, ataques, contenido ilegal) no está permitido por
+  el proyecto; las herramientas incluidas no lo facilitan y las decisiones son de
+  quien lo despliega.
+
 ## Datos y retención
 
 - El chat web usa memoria temporal por solicitud (`:memory:`), así que no hay

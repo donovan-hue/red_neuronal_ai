@@ -7,6 +7,8 @@ versionado semántico.
 
 ### Añadido
 
+- Seguro por defecto: los servidores solo escuchan en `127.0.0.1` y exponerlos exige
+  `NEXUS_ALLOW_PUBLIC=1`; Docker publica únicamente en loopback.
 - Servidor MCP por stdio (`nexus/src/mcp_server.py`, `./run.sh mcp`) con lista blanca
   y pruebas de protocolo y de ida y vuelta con el cliente propio.
 - API compatible con OpenAI: `GET /v1/models` y `POST /v1/chat/completions` con

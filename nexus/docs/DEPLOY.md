@@ -103,3 +103,9 @@ Cron sugerido:
 4. `/api/ready` responde 200.
 5. `NEXUS_ADMIN_TOKEN` y `NEXUS_API_TOKEN` definidos con valores aleatorios.
 6. Copia de seguridad programada y restauración probada en un directorio temporal.
+
+## Exposición
+
+Mantén NEXUS en `127.0.0.1` y publica solo el proxy (Caddy) con TLS. Si necesitas que
+el propio proceso escuche en una interfaz de red, define `NEXUS_HOST` junto a
+`NEXUS_ALLOW_PUBLIC=1` y añade autenticación (`NEXUS_AUTH_FILE`, `NEXUS_PRIVATE_MODE=1`).

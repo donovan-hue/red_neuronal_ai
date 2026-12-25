@@ -1112,6 +1112,24 @@ def _run_task(name, argument):
         _save_task_state()
 
 
+LOOPBACK_HOSTS = {"127.0.0.1", "::1", "localhost"}
+
+
+def is_loopback(host):
+    return str(host).strip().lower() in LOOPBACK_HOSTS
+
+
+def guard_bind(host):
+    """Impide exponer el servidor fuera de la máquina sin permiso explícito."""
+    if is_loopback(host):
+        return host
+    if os.environ.get("NEXUS_ALLOW_PUBLIC") != "1":
+        raise RuntimeError(
+            "NEXUS_HOST no es loopback: expone el servidor a la red. Si es intencional, "
+            "define NEXUS_ALLOW_PUBLIC=1 y pon TLS más autenticación por delante.")
+    return host
+
+
 def server_address(cfg):
     port = int(os.environ.get("PORT", cfg["server"]["port"]))
     if os.environ.get("NEXUS_PRIVATE_MODE") == "1":
@@ -1120,7 +1138,7 @@ def server_address(cfg):
             raise RuntimeError("modo privado requiere NEXUS_AUTH_FILE con al menos un usuario")
         return "127.0.0.1", port
     host = os.environ.get("NEXUS_HOST") or cfg["server"].get("host", "127.0.0.1")
-    return host, port
+    return guard_bind(host), port
 
 
 def setup_logging():
@@ -1153,7 +1171,8 @@ def main():
             signal.signal(sig, shutdown)
         except (ValueError, OSError):
             pass
-    print(f"NEXUS escuchando en puerto {port}", flush=True)
+    scope = "solo local" if is_loopback(host) else "ACCESIBLE DESDE LA RED: usa TLS y autenticación"
+    print(f"NEXUS escuchando en http://{host}:{port} ({scope})", flush=True)
     try:
         server.serve_forever()
     finally:

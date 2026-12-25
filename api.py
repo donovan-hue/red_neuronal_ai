@@ -207,3 +207,17 @@ def health():
                     'model_source': MODEL_INFO["source"],
                     'checkpoint_present': MODEL_PATH.is_file(),
                     'model_file': MODEL_PATH.name}), 200
+
+
+def dev_host():
+    """Servidor de desarrollo solo en loopback; exponerlo exige NEXUS_ALLOW_PUBLIC=1."""
+    host = os.environ.get("NEXUS_HOST", "127.0.0.1")
+    if host.strip().lower() in ("127.0.0.1", "::1", "localhost"):
+        return host
+    if os.environ.get("NEXUS_ALLOW_PUBLIC") != "1":
+        raise SystemExit("NEXUS_HOST no es loopback: define NEXUS_ALLOW_PUBLIC=1 si es intencional")
+    return host
+
+
+if __name__ == "__main__":
+    app.run(host=dev_host(), port=int(os.environ.get("PORT", "8000")))
