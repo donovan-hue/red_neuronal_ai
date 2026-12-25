@@ -135,10 +135,24 @@ class OpsScriptsTests(unittest.TestCase):
         import bench
         with redirect_stdout(io.StringIO()) as log:
             code = bench.main(["--json"])
-        self.assertEqual(code, 0)
         payload = json.loads(log.getvalue())
+        if payload["status"] == "unavailable":
+            # Un fallo de programa (API mal usada) no debe disfrazarse de "sin torch".
+            with redirect_stdout(io.StringIO()) as retry:
+                code = bench.main(["--json"])
+            payload = json.loads(retry.getvalue())
+        self.assertEqual(code, 0)
         self.assertIn(payload["status"], {"ok", "unavailable"})
         self.assertIn("rss_kb", payload)
+        reason = payload.get("reason", "")
+        for bug in ("load()", "not defined", "unexpected keyword", "takes"):
+            self.assertNotIn(bug, reason)
+
+    def test_bench_resolves_the_deployment_config(self):
+        import bench
+        path = bench.config_path()
+        self.assertTrue(path.is_file(), path)
+        self.assertEqual(path.name, "config.json")
 
 
 if __name__ == "__main__":

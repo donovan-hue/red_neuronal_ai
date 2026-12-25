@@ -11,12 +11,22 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import sys
 import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 SRC = ROOT / "nexus" / "src"
+
+
+def config_path() -> Path:
+    """`config.json` del despliegue; `NEXUS_CONFIG` permite apuntar a otro."""
+    override = os.environ.get("NEXUS_CONFIG", "")
+    if override:
+        return Path(override)
+    candidate = ROOT / "nexus" / "config.json"
+    return candidate
 
 
 def rss_kb() -> int:
@@ -47,13 +57,15 @@ def main(argv=None) -> int:
         result["reason"] = f"import: {exc}"
     else:
         try:
-            cfg = config.load()
-            eng = engine.build(cfg)
+            cfg = config.load(config_path())
+            eng = engine.make_engine(cfg)
             if eng.kind != "local":
                 result["reason"] = f"motor no local: {eng.kind}"
             else:
                 start = time.perf_counter()
-                text = eng.complete([{"role": "user", "content": args.prompt}], max_new=args.tokens)
+                messages = [{"role": "user", "content": args.prompt}]
+                text = eng.complete(engine.render_prompt(messages), messages=messages,
+                                    max_new=args.tokens)
                 elapsed = max(time.perf_counter() - start, 1e-6)
                 result.update(status="ok", seconds=round(elapsed, 3),
                               tokens_per_second=round(args.tokens / elapsed, 2),
