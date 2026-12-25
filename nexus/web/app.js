@@ -5,15 +5,6 @@
   const $ = (selector, root = document) => root.querySelector(selector);
   const HISTORY_KEY = 'nexus.history.v1';
   const MAX_HISTORY = 20;
-  const EXAMPLES = [
-    'Calcula (17*23)+4**3 y dime el residuo de dividirlo entre 97',
-    'Resuelve 3x - 11 = 46',
-    '¿Cuántos km recorre un tren a 85 km/h en 6 h?',
-    'Suma las cifras de 483291 y halla el mcm con 24',
-    'Busca en el corpus quién es Dulcinea del Toboso',
-    'Ordena de menor a mayor: 4821, 931, 12004, 77'
-  ];
-
   let HIST = [];
   let BUSY = false;
   let authRole = null;
@@ -513,18 +504,6 @@
   }
 
   // ------------------------------------------------------------------ arranque
-  $('#ex').append(...EXAMPLES.map(text => {
-    const button = el('b', null, text);
-    button.setAttribute('role', 'button');
-    button.tabIndex = 0;
-    const use = () => { $('#q').value = text; send(); };
-    button.addEventListener('click', use);
-    button.addEventListener('keydown', event => {
-      if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); use(); }
-    });
-    return button;
-  }));
-
   initTheme();
   autosize();
   $('#b-theme').addEventListener('click', () => {

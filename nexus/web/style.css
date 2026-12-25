@@ -297,18 +297,6 @@ body {
   -webkit-backdrop-filter: blur(12px);
 }
 
-.ex {
-  display: flex; flex-wrap: wrap; gap: 7px; margin: 0 0 9px;
-}
-.ex b {
-  font: 500 11.5px/1.2 var(--font);
-  background: color-mix(in srgb, var(--glass) 80%, transparent);
-  border: 1px solid var(--line); border-radius: 999px;
-  padding: 7px 12px; color: var(--soft); cursor: pointer;
-  transition: color 0.16s ease, border-color 0.16s ease, box-shadow 0.16s ease, transform 0.16s ease;
-}
-.ex b:hover { color: var(--accent); border-color: var(--accent); transform: translateY(-1px); box-shadow: 0 0 20px -10px var(--accent); }
-
 .statusline { display: flex; gap: 8px; align-items: center; font: 11px/1.4 var(--mono); color: var(--dim); margin: 0 0 6px; }
 .statusline:empty { display: none; }
 
@@ -416,14 +404,6 @@ pre.config {
   .ai-content { max-width: calc(100% - 41px); }
   .composer { padding: 7px 7px 7px 12px; border-radius: 12px; }
   .hint { font-size: 9.5px; }
-
-  .ex {
-    flex-wrap: nowrap; overflow-x: auto; overflow-y: hidden;
-    scrollbar-width: none; -webkit-overflow-scrolling: touch;
-    padding-bottom: 2px; margin-bottom: 8px;
-  }
-  .ex::-webkit-scrollbar { display: none; }
-  .ex b { flex: 0 0 auto; font-size: 11px; }
 
   .panel {
     position: fixed; z-index: 30; top: 0; right: 0; bottom: 0;

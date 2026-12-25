@@ -1,5 +1,6 @@
 import io
 import json
+import os
 import subprocess
 import sys
 import tarfile
@@ -15,6 +16,38 @@ sys.path.insert(0, str(ROOT / "nexus" / "scripts"))
 import backup
 import loadtest
 import restore
+
+
+class ProviderConfigTests(unittest.TestCase):
+    def test_env_file_loader_parses_without_overriding(self):
+        sys.path.insert(0, str(ROOT / "nexus" / "src"))
+        import server
+        with TemporaryDirectory() as tmp:
+            path = Path(tmp) / ".env"
+            path.write_text("# comentario\nGEMINI_API_KEY=\"clave-de-prueba\"\n\nSIN_VALOR\n",
+                            encoding="utf-8")
+            os.environ.pop("GEMINI_API_KEY", None)
+            server.load_env_file(str(path))
+            self.assertEqual(os.environ.get("GEMINI_API_KEY"), "clave-de-prueba")
+            os.environ["GEMINI_API_KEY"] = "otra"
+            server.load_env_file(str(path))
+            self.assertEqual(os.environ.get("GEMINI_API_KEY"), "otra")
+            os.environ.pop("GEMINI_API_KEY", None)
+
+    def test_missing_env_file_is_ignored(self):
+        import server
+        with TemporaryDirectory() as tmp:
+            server.load_env_file(str(Path(tmp) / "no-existe.env"))
+
+    def test_provider_script_is_valid_and_writes_env(self):
+        path = ROOT / "nexus" / "scripts" / "set_provider.sh"
+        result = subprocess.run(["bash", "-n", str(path)], capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        text = path.read_text(encoding="utf-8")
+        for marker in ("GEMINI_API_KEY", "OPENAI_API_KEY", "ANTHROPIC_API_KEY",
+                       "chmod 600", "nexus/.env"):
+            with self.subTest(marker=marker):
+                self.assertIn(marker, text)
 
 
 class InstallScriptsTests(unittest.TestCase):

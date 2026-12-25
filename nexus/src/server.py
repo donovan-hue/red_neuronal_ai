@@ -116,6 +116,24 @@ def _safe_error(exc):
     return f"{type(exc).__name__}: error interno; revisa el log local"
 
 
+def load_env_file(path=None):
+    """Carga claves desde nexus/.env sin sobrescribir el entorno real."""
+    target = path or os.path.join(ROOT, ".env")
+    try:
+        with open(target, encoding="utf-8") as handle:
+            for line in handle:
+                line = line.strip()
+                if not line or line.startswith("#") or "=" not in line:
+                    continue
+                key, value = line.split("=", 1)
+                key = key.strip()
+                value = value.strip().strip('"').strip("'")
+                if key and key not in os.environ:
+                    os.environ[key] = value
+    except OSError:
+        return
+
+
 def load_cfg():
     return config_module.load(CFG_PATH)
 
@@ -676,7 +694,7 @@ class Handler(BaseHTTPRequestHandler):
             _reply_error(self, 503, "no se pudo iniciar NEXUS", error_code="NEXUS_BOOT_FAILED")
             _LOG.exception("boot failed: %s", _safe_error(exc))
             return
-        if _STATE["engine"] and _STATE["engine"].kind == "api":
+        if _STATE["engine"] and _STATE["engine"].kind == "api" and _STATE.get("public"):
             expected = os.environ.get("NEXUS_API_TOKEN", "")
             if not expected:
                 _reply_error(self, 503, "para exponer un proveedor de pago configura NEXUS_API_TOKEN")
@@ -717,7 +735,7 @@ class Handler(BaseHTTPRequestHandler):
         except Exception as exc:
             _LOG.exception("boot failed: %s", _safe_error(exc))
             return self._openai_error(503, "no se pudo iniciar NEXUS", "service_unavailable")
-        if _STATE["engine"] and _STATE["engine"].kind == "api":
+        if _STATE["engine"] and _STATE["engine"].kind == "api" and _STATE.get("public"):
             expected = os.environ.get("NEXUS_API_TOKEN", "")
             if not expected:
                 return self._openai_error(503, "proveedor de pago sin NEXUS_API_TOKEN",
@@ -878,9 +896,9 @@ class Handler(BaseHTTPRequestHandler):
                 local = harness.answer(q, _STATE.get("index"))
                 if local is None:
                     emit({"type": "error",
-                          "message": "sin motor de lenguaje: esta pregunta necesita un LLM y "
-                                     "aquí no hay torch ni proveedor configurado. El arnés "
-                                     "determinista sí resuelve cálculo, fecha y corpus."})
+                          "message": "sin modelo de lenguaje: configura una clave de proveedor "
+                                     "(Gemini tiene capa gratis) o instala torch. Mientras "
+                                     "tanto el arnés resuelve cálculo, fecha y corpus."})
                     return
                 emit({"type": "start", "engine": {"kind": "harness", "via": local["via"]}})
                 for piece in harness.stream_pieces(local["answer"]):
@@ -1200,10 +1218,12 @@ def setup_logging():
 
 
 def main():
+    load_env_file()
     setup_logging()
     (ROOT / "runs").mkdir(parents=True, exist_ok=True)
     cfg = load_cfg()
     host, port = server_address(cfg)
+    _STATE["public"] = not is_loopback(host)
     threading.Thread(target=boot, daemon=True).start()
     server = ThreadingHTTPServer((host, port), Handler)
     server.daemon_threads = True

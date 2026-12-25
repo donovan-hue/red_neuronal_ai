@@ -44,6 +44,18 @@ docker compose up --build -d
 
 El puerto se publica solo en `127.0.0.1:8080`.
 
+## 4. Modelo de lenguaje (opcional, recomendado)
+
+Sin `torch`, Sábado responde cálculo, fecha y corpus con el arnés y el modelo `mini`.
+Para conversación abierta, conecta un proveedor:
+
+```bash
+bash nexus/scripts/set_provider.sh
+```
+
+Guarda la clave en `nexus/.env` (`chmod 600`, ignorado por Git). En local no se pide
+token adicional; solo si expones el servidor fuera de `127.0.0.1`.
+
 ## Comprobar que quedó bien
 
 ```bash

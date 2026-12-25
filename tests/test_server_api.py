@@ -119,6 +119,7 @@ class ServerApiTests(unittest.TestCase):
         original_boot = server.boot
         try:
             server._STATE["engine"] = ApiEngine()
+            server._STATE["public"] = True
             server.boot = lambda *a, **k: None
             with patch.dict(os.environ, {"NEXUS_API_TOKEN": ""}, clear=False):
                 status, _, body = self.request("POST", "/api/chat", {"message": "hola"})

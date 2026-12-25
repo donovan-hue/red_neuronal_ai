@@ -141,6 +141,7 @@ class OpenAICompatTests(unittest.TestCase):
         class ApiEngine(FakeEngine):
             kind = "api"
         boot_patch, agent_patch = self.with_agent(ApiEngine())
+        server._STATE["public"] = True
         try:
             with boot_patch, agent_patch, patch.dict(os.environ, {"NEXUS_API_TOKEN": "secreto"}):
                 denied = self.request("POST", "/v1/chat/completions",
@@ -153,6 +154,20 @@ class OpenAICompatTests(unittest.TestCase):
                 self.assertEqual(allowed[0], 200)
         finally:
             os.environ.pop("NEXUS_API_TOKEN", None)
+            server._STATE.pop("public", None)
+
+
+    def test_local_provider_does_not_need_extra_token(self):
+        class ApiEngine(FakeEngine):
+            kind = "api"
+        boot_patch, agent_patch = self.with_agent(ApiEngine())
+        os.environ.pop("NEXUS_API_TOKEN", None)
+        server._STATE["public"] = False
+        with boot_patch, agent_patch:
+            status, _, body = self.request("POST", "/v1/chat/completions",
+                                           {"messages": [{"role": "user", "content": "hola"}]})
+        self.assertEqual(status, 200)
+        self.assertEqual(json.loads(body)["choices"][0]["message"]["content"], "Hola mundo")
 
 
 if __name__ == "__main__":

@@ -58,6 +58,20 @@ Corre en Android porque no necesita `torch`:
 Con el modelo entrenado, el servidor responde preguntas de corpus (`¿quién es…?`)
 citando el pasaje. Se identifica como `mini` en `/api/status`.
 
+## Conectar un modelo de lenguaje real
+
+Sin `torch` en el teléfono, la única forma de tener conversación abierta es un
+proveedor con clave (Gemini tiene capa gratis). La clave se guarda en `nexus/.env`
+con permisos `600`, fuera de Git:
+
+```bash
+bash nexus/scripts/set_provider.sh      # elige proveedor y pega la clave
+bash nexus/scripts/serve_termux.sh      # reinicia con el modelo activo
+```
+
+En local no hace falta token adicional: el token de proveedor solo se exige si el
+servidor se expone fuera de `127.0.0.1`.
+
 ## Sin motor LLM (modo arnés)
 
 Si no hay `torch` (Android) ni claves de proveedor, el servidor **sigue respondiendo**

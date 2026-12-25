@@ -7,6 +7,17 @@ versionado semántico.
 
 ### Añadido
 
+- `nexus/scripts/set_provider.sh` y carga de `nexus/.env`: conecta Gemini, OpenAI o
+  Anthropic sin exportar variables a mano.
+- El token de proveedor solo se exige cuando el servidor está expuesto; en
+  `127.0.0.1` no hace falta.
+
+### Cambiado
+
+- Fuera los botones de ejemplo sobre el compositor: la entrada es solo texto libre.
+
+### Añadido
+
 - Modelo neuronal entrenado sin `torch`: red siamesa NumPy (`nexus/src/mini.py`) con
   `./run.sh mini-train`, artefactos en `nexus/models/mini.npz` y `mini.json`, estado en
   `/api/status` y respuestas de corpus vía `mini`.

@@ -112,8 +112,7 @@ class WebContractTests(unittest.TestCase):
     def test_mobile_topbar_keeps_only_essentials(self):
         css = (WEB / "style.css").read_text(encoding="utf-8")
         for marker in ("flex-wrap: nowrap", ".topbar .pills .pill:not(#p-eng)",
-                       ".topbar > .topbar-actions > .btn { display: none; }",
-                       "overflow-x: auto"):
+                       ".topbar > .topbar-actions > .btn { display: none; }"):
             with self.subTest(marker=marker):
                 self.assertIn(marker, css)
 
@@ -137,6 +136,14 @@ class WebContractTests(unittest.TestCase):
         # Los identificadores técnicos no cambian: despliegue y Termux intactos.
         self.assertIn("X-Nexus-Api-Token", app)
         self.assertIn("NEXUS_API_TOKEN", app)
+
+    def test_example_buttons_are_gone(self):
+        html = (WEB / "index.html").read_text(encoding="utf-8")
+        self.assertNotIn('id="ex"', html)
+        self.assertNotIn('class="ex"', html)
+        app = (WEB / "app.js").read_text(encoding="utf-8")
+        self.assertNotIn("EXAMPLES", app)
+        self.assertNotIn("#ex", app)
 
     def test_neural_background_is_local_and_light(self):
         html = (WEB / "index.html").read_text(encoding="utf-8")
