@@ -112,6 +112,7 @@ def _openai_request(req):
 
 
 def _safe_error(exc):
+    import engine as engine_module
     """No expone mensajes de proveedores que podrían incluir URLs o credenciales."""
     status = getattr(getattr(exc, "response", None), "status_code", None)
     if status in (401, 403):
@@ -120,6 +121,11 @@ def _safe_error(exc):
         return "el proveedor alcanzó su límite de peticiones; espera o cambia de clave"
     if status and 500 <= int(status) < 600:
         return "el proveedor está fallando; inténtalo más tarde"
+    text = str(exc)
+    if "fallo de red" in text or "Connect" in type(exc).__name__:
+        return "no hay conexión con el proveedor; revisa internet o usa el modelo local"
+    if isinstance(exc, engine_module.ProviderError):
+        return "el proveedor no respondió; revisa la clave o usa el modelo local"
     return f"{type(exc).__name__}: error interno; revisa el log local"
 
 

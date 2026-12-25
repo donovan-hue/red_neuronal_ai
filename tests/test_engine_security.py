@@ -155,3 +155,16 @@ class ProviderErrorTests(unittest.TestCase):
         self.assertIn("error interno", message)
         self.assertNotIn("detalle interno", message)
 
+    def test_network_failure_explains_the_cause(self):
+        import engine
+        import server
+        exc = engine.ProviderError("fallo de red con gemini")
+        message = server._safe_error(exc)
+        self.assertIn("conexión", message)
+        self.assertNotIn("error interno", message)
+
+    def test_generic_provider_error_suggests_local_model(self):
+        import engine
+        import server
+        message = server._safe_error(engine.ProviderError("proveedor gemini: HTTP 400"))
+        self.assertIn("modelo local", message)
