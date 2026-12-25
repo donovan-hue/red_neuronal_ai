@@ -52,7 +52,8 @@ class ProviderConfigTests(unittest.TestCase):
 
 class InstallScriptsTests(unittest.TestCase):
     def test_install_and_serve_scripts_are_valid_bash(self):
-        for name in ("install_termux.sh", "serve_termux.sh", "verify_termux.sh"):
+        for name in ("install_termux.sh", "install_home.sh", "serve_termux.sh",
+                     "set_provider.sh", "verify_termux.sh"):
             with self.subTest(script=name):
                 path = ROOT / "nexus" / "scripts" / name
                 self.assertTrue(path.is_file())
@@ -68,9 +69,16 @@ class InstallScriptsTests(unittest.TestCase):
 
     def test_serve_script_stops_previous_and_waits_for_health(self):
         text = (ROOT / "nexus" / "scripts" / "serve_termux.sh").read_text(encoding="utf-8")
-        for marker in ("--stop", "--status", "--fg", "--no-open", "termux-open-url",
+        for marker in ("--stop", "--status", "--fg", "--no-open", "--open-only", "termux-open-url",
                        "termux-wake-lock", "disown",
                        "/api/health", "server.pid", "127.0.0.1:$PORT"):
+            with self.subTest(marker=marker):
+                self.assertIn(marker, text)
+
+    def test_home_installer_creates_shortcut_and_boot(self):
+        text = (ROOT / "nexus" / "scripts" / "install_home.sh").read_text(encoding="utf-8")
+        for marker in (".shortcuts", ".termux/boot", "--open-only", "--no-open",
+                       "termux-wake-lock", "Termux:Widget", "Termux:Boot", "Instalar aplicación"):
             with self.subTest(marker=marker):
                 self.assertIn(marker, text)
 

@@ -58,6 +58,16 @@ Corre en Android porque no necesita `torch`:
 Con el modelo entrenado, el servidor responde preguntas de corpus (`¿quién es…?`)
 citando el pasaje. Se identifica como `mini` en `/api/status`.
 
+## Abrirlo en el teléfono como una app
+
+```bash
+bash nexus/scripts/install_home.sh
+```
+
+Crea el atajo para Termux:Widget (un toque abre Sábado), el arranque automático con
+Termux:Boot y deja la interfaz instalable como aplicación desde Chrome. Detalle en
+`nexus/docs/INSTALL.md`.
+
 ## Si el puerto deja de responder
 
 Android cierra procesos en segundo plano: instala `pkg install termux-api` y usa

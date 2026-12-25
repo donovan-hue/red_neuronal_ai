@@ -568,7 +568,8 @@ class Handler(BaseHTTPRequestHandler):
             content_type = {".css": "text/css", ".js": "application/javascript",
                             ".html": "text/html", ".svg": "image/svg+xml",
                             ".json": "application/json", ".ico": "image/x-icon",
-                            ".woff2": "font/woff2"}.get(suffix, "application/octet-stream")
+                            ".webmanifest": "application/manifest+json",
+                            ".png": "image/png", ".woff2": "font/woff2"}.get(suffix, "application/octet-stream")
             etag = '"' + hashlib.sha256(data).hexdigest()[:20] + '"'
             if self.headers.get("If-None-Match") == etag:
                 self.send_response(304)
@@ -578,7 +579,8 @@ class Handler(BaseHTTPRequestHandler):
                 return
             self._send(200, data, content_type,
                        extra={"ETag": etag, "Vary": "Accept-Encoding"},
-                       cache=("no-cache" if suffix in (".html", ".css", ".js", ".svg") else "public, max-age=300"),
+                       cache=("no-cache" if suffix in (".html", ".css", ".js", ".svg", ".webmanifest")
+                              else "public, max-age=86400"),
                        compressible=True)
         else:
             self._error(404, "404")

@@ -100,6 +100,18 @@ class ServerApiTests(unittest.TestCase):
         self.assertEqual(status, 200)
         self.assertIn("image/svg", headers["Content-Type"])
 
+    def test_service_worker_and_manifest_are_served(self):
+        status, headers, _ = self.request("GET", "/manifest.webmanifest")
+        self.assertEqual(status, 200)
+        self.assertIn("manifest+json", headers["Content-Type"])
+        status, headers, body = self.request("GET", "/sw.js")
+        self.assertEqual(status, 200)
+        self.assertIn("javascript", headers["Content-Type"])
+        self.assertIn("Cache-Control", headers)
+        status, headers, _ = self.request("GET", "/icon-192.png")
+        self.assertEqual(status, 200)
+        self.assertIn("image/png", headers["Content-Type"])
+
     def test_unknown_path_is_404(self):
         status, _, body = self.request("GET", "/no-existe")
         self.assertEqual(status, 404)

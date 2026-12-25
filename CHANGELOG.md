@@ -5,6 +5,12 @@ versionado semántico.
 
 ## [Unreleased] — 1.1.0
 
+### Añadido
+
+- Uso como app: `nexus/scripts/install_home.sh` (atajo de Termux:Widget y arranque
+  con Termux:Boot), manifiesto instalable, iconos 192/512 y service worker; el
+  servidor sirve `.webmanifest` y `.png` con su tipo correcto.
+
 ### Corregido
 
 - El servidor en Android se cerraba al salir de Termux: el arranque pide

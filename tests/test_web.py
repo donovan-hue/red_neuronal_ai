@@ -1,3 +1,4 @@
+import json
 import re
 import shutil
 import subprocess
@@ -44,7 +45,7 @@ class WebContractTests(unittest.TestCase):
 
     def test_interface_assets_revalidate_immediately(self):
         source = (ROOT / "nexus" / "src" / "server.py").read_text(encoding="utf-8")
-        self.assertIn('cache=("no-cache" if suffix in (".html", ".css", ".js", ".svg")', source)
+        self.assertIn('".html", ".css", ".js", ".svg", ".webmanifest"', source)
 
     def test_csp_is_strict(self):
         headers = server._security_headers(server.Handler)
@@ -144,6 +145,24 @@ class WebContractTests(unittest.TestCase):
         app = (WEB / "app.js").read_text(encoding="utf-8")
         self.assertNotIn("EXAMPLES", app)
         self.assertNotIn("#ex", app)
+
+    def test_installable_app_assets(self):
+        html = (WEB / "index.html").read_text(encoding="utf-8")
+        self.assertIn('rel="manifest" href="/manifest.webmanifest"', html)
+        self.assertIn("apple-touch-icon", html)
+        manifest = json.loads((WEB / "manifest.webmanifest").read_text(encoding="utf-8"))
+        self.assertEqual(manifest["short_name"], "Sábado")
+        self.assertEqual(manifest["display"], "standalone")
+        sources = {icon["src"] for icon in manifest["icons"]}
+        self.assertIn("/icon-192.png", sources)
+        self.assertIn("/icon-512.png", sources)
+        self.assertTrue((WEB / "icon-192.png").is_file())
+        self.assertTrue((WEB / "icon-512.png").is_file())
+        worker = (WEB / "sw.js").read_text(encoding="utf-8")
+        self.assertIn("caches.open", worker)
+        self.assertIn("'/api/'", worker)
+        app = (WEB / "app.js").read_text(encoding="utf-8")
+        self.assertIn("serviceWorker.register('/sw.js')", app)
 
     def test_neural_background_is_local_and_light(self):
         html = (WEB / "index.html").read_text(encoding="utf-8")

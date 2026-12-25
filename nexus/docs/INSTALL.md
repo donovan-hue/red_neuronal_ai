@@ -44,6 +44,23 @@ docker compose up --build -d
 
 El puerto se publica solo en `127.0.0.1:8080`.
 
+## Abrirlo como una app (un toque, sin Termux)
+
+```bash
+bash nexus/scripts/install_home.sh
+```
+
+Crea dos lanzadores y te dice cómo activarlos:
+
+- `~/.shortcuts/Sabado.sh` → widget de **Termux:Widget**: un toque abre Sábado (si ya
+  está arriba, solo abre el navegador).
+- `~/.termux/boot/sabado.sh` → **Termux:Boot**: arranca el servidor al encender el
+  teléfono, con wakelock.
+- `manifest.webmanifest` + service worker permiten **Instalar aplicación** desde
+  Chrome: icono propio, pantalla completa y apertura instantánea.
+
+Con eso ya no abres Termux: tocas el icono de Sábado.
+
 ## Que el servidor no se cierre solo
 
 Android mata los procesos en segundo plano de Termux (phantom process killer) cuando

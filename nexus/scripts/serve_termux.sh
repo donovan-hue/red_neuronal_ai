@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Arranca, detiene o consulta Sábado (NEXUS) en Termux, solo en 127.0.0.1.
-# Uso: bash nexus/scripts/serve_termux.sh [--stop|--status|--fg|--no-open]
+# Uso: bash nexus/scripts/serve_termux.sh [--stop|--status|--fg|--no-open|--open-only]
+#   --open-only  si ya está arriba, solo abre el navegador (atajo del teléfono)
 #   --fg  ejecuta en primer plano (no lo mata Android al salir de Termux)
 set -u
 
@@ -57,6 +58,15 @@ NO_OPEN=0
 for arg in "$@"; do
   [ "$arg" = "--no-open" ] && NO_OPEN=1
 done
+
+if [ "${1:-}" = "--open-only" ]; then
+  if [ "$(health_code)" = "200" ]; then
+    echo "-- ya está arriba en el puerto $PORT"
+    open_browser
+    exit 0
+  fi
+  set -- ""   # sigue al arranque normal
+fi
 
 if [ "${1:-}" = "--status" ]; then
   code="$(health_code)"

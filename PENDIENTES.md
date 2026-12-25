@@ -79,6 +79,8 @@ Evidencia por bloque: `tests/`, `checklist_local/server.py --run`,
       un servidor MCP falso (`tests/fixtures/mcp_echo.py`).
 - [x] Configuración de proveedor real (`set_provider.sh`, `nexus/.env` con
       permisos 600) y token solo cuando hay exposición.
+- [x] Apertura tipo app: atajo de Termux:Widget, arranque con Termux:Boot y
+      manifiesto instalable con iconos y service worker.
 - [x] Instalación de un solo paso en Termux (`install_termux.sh`,
       `serve_termux.sh`, `docs/INSTALL.md`).
 - [x] Motor entrenado sin torch: red siamesa NumPy (`./run.sh mini-train`) que

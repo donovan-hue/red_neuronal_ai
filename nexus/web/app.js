@@ -547,6 +547,12 @@
     }
   });
 
+  if ('serviceWorker' in navigator) {
+    window.addEventListener('load', () => {
+      navigator.serviceWorker.register('/sw.js').catch(() => { /* sin soporte */ });
+    });
+  }
+
   restoreHistory();
   status();
   setInterval(() => { if (!document.hidden) status(); }, 10000);
