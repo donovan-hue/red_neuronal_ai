@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Modelo de lenguaje real dentro del teléfono con llama.cpp (sin claves, sin nube).
-# Uso: bash nexus/scripts/set_local_model.sh [--small|--status|--stop]
+# Uso: bash nexus/scripts/set_local_model.sh [--small|--large|--status|--stop]
+#   (sin opción) Qwen2.5 1.5B ~1 GB · --small 0.5B ~0.4 GB · --large 3B ~1.9 GB
 set -u
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
@@ -33,9 +34,15 @@ if [ "${1:-}" = "--stop" ]; then
   exit 0
 fi
 
+NEED_MB=1300
 if [ "${1:-}" = "--small" ]; then
   MODEL="$MODEL_DIR/qwen2.5-0.5b-instruct-q4_k_m.gguf"
   URL="https://huggingface.co/Qwen/Qwen2.5-0.5B-Instruct-GGUF/resolve/main/qwen2.5-0.5b-instruct-q4_k_m.gguf"
+  NEED_MB=800
+elif [ "${1:-}" = "--large" ]; then
+  MODEL="$MODEL_DIR/qwen2.5-3b-instruct-q4_k_m.gguf"
+  URL="https://huggingface.co/Qwen/Qwen2.5-3B-Instruct-GGUF/resolve/main/qwen2.5-3b-instruct-q4_k_m.gguf"
+  NEED_MB=2600
 fi
 
 echo "== Modelo de lenguaje dentro del teléfono =="
@@ -56,6 +63,13 @@ if ! command -v llama-server >/dev/null 2>&1; then
 fi
 
 mkdir -p "$MODEL_DIR"
+free_mb=$(df -Pk "$HOME" 2>/dev/null | awk 'NR==2 {print int($4/1024)}')
+[ -n "${free_mb:-}" ] && echo "   espacio libre en el teléfono: ${free_mb} MB"
+if [ -n "${free_mb:-}" ] && [ "$free_mb" -lt 1500 ]; then
+  echo "FALLA: menos de 1.5 GB libres; libera espacio o usa --small"
+  exit 2
+fi
+
 if [ ! -s "$MODEL" ]; then
   echo "-- descargando $(basename "$MODEL") (puede tardar varios minutos)"
   if ! curl -L --fail --progress-bar -C - -o "$MODEL" "$URL"; then
@@ -65,6 +79,11 @@ if [ ! -s "$MODEL" ]; then
   fi
 fi
 echo "   modelo: $MODEL ($(du -h "$MODEL" | cut -f1))"
+ram_mb=$(awk '/MemTotal/ {print int($2/1024)}' /proc/meminfo 2>/dev/null || echo 0)
+if [ "${ram_mb:-0}" -gt 0 ] && [ "$ram_mb" -lt "$NEED_MB" ]; then
+  echo "   AVISO: el teléfono tiene ${ram_mb} MB de RAM y este modelo pide ~${NEED_MB} MB."
+  echo "          Si va lento o Android lo cierra, usa --small (0.5B)."
+fi
 
 echo "-- arrancando llama-server en $BASE"
 (command -v termux-wake-lock >/dev/null 2>&1 && termux-wake-lock 2>/dev/null) || true

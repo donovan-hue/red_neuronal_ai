@@ -105,7 +105,8 @@ class LocalModelTests(unittest.TestCase):
 
     def test_scripts_document_local_model(self):
         text = (ROOT / "nexus" / "scripts" / "set_local_model.sh").read_text(encoding="utf-8")
-        for marker in ("llama-server", "NEXUS_LOCAL_URL", "--small", "--status", "--stop",
+        for marker in ("llama-server", "NEXUS_LOCAL_URL", "--small", "--large", "--status",
+                       "--stop", "/proc/meminfo",
                        "127.0.0.1", "termux-wake-lock"):
             with self.subTest(marker=marker):
                 self.assertIn(marker, text)

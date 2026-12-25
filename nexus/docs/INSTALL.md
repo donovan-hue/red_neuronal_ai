@@ -81,8 +81,9 @@ Para que arranque al encender el teléfono, instala la app **Termux:Boot** y cop
 **A. Dentro del teléfono, sin claves ni nube** (recomendado para privacidad):
 
 ```bash
-bash nexus/scripts/set_local_model.sh          # Qwen2.5 1.5B (~1 GB, responde todo)
-bash nexus/scripts/set_local_model.sh --small  # 0.5B (~0.4 GB, más rápido y simple)
+bash nexus/scripts/set_local_model.sh          # Qwen2.5 1.5B (~1 GB, RAM ~1.5 GB)
+bash nexus/scripts/set_local_model.sh --small  # 0.5B (~0.4 GB, RAM ~0.8 GB)
+bash nexus/scripts/set_local_model.sh --large  # Qwen2.5 3B (~1.9 GB, RAM ~2.6 GB)
 bash nexus/scripts/set_local_model.sh --status # ¿está arriba?
 bash nexus/scripts/set_local_model.sh --stop   # apagarlo
 bash nexus/scripts/serve_termux.sh             # reiniciar Sábado
