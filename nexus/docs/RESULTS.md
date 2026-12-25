@@ -14,6 +14,7 @@ presentarse como resultados del código actual.
 | Cobertura (sin torch) | `coverage run --source=nexus/src -m unittest discover -s tests` | 56 % del código de NEXUS (torch excluido de la medición efectiva) |
 | Lint | `ruff check .` | sin hallazgos |
 | Hash del modelo clásico | `sha256sum -c modelo.npz.sha256` | OK |
+| CI de GitHub | Actions del PR #4 | verde: lint+mypy, 3.10-3.13, cobertura, contratos, `pip-audit`, CodeQL, Docker |
 
 Sin `torch`/`tokenizers` no se puede cargar el transformer: la comprobación
 `nexus_runtime` queda bloqueada y **no hay cifras de calidad del modelo grande en

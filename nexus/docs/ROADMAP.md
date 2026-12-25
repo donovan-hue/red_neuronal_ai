@@ -48,8 +48,9 @@ pruebas en este repositorio; lo pendiente **no** se presenta como terminado.
 
 ### Pruebas y CI
 - 100+ pruebas unittest sin red ni torch obligatorio.
-- Lint (ruff), sintaxis JS y shell, contratos locales, cobertura, `pip-audit`,
-  CodeQL, imagen Docker y ejecución nocturna del modelo.
+- Lint (ruff + mypy), sintaxis JS y shell, contratos locales, cobertura,
+  `pip-audit`, CodeQL, imagen Docker con healthcheck y ejecución nocturna del
+  modelo. Todo verde en GitHub (PR #4, Python 3.10 a 3.13).
 
 ### Repositorio y despliegue
 - Licencia MIT, historial de cambios, guía de contribución, política de seguridad.

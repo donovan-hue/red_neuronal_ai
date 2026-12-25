@@ -147,9 +147,9 @@ Evidencia por bloque: `tests/`, `checklist_local/server.py --run`,
 
 - [x] Pruebas unitarias, de integración, de carga y de concurrencia
       (`tests/`, `nexus/scripts/loadtest.py`).
-- [x] CI de GitHub configurada: lint, matriz 3.10-3.13, cobertura, contratos,
-      `pip-audit`, Docker, CodeQL y nocturno del modelo (`.github/workflows/`).
-      **Pendiente:** verla verde en GitHub tras el push.
+- [x] CI de GitHub en verde (PR #4): lint + mypy, unittest 3.10-3.13, cobertura,
+      contratos locales, `pip-audit`, CodeQL, imagen Docker con healthcheck y
+      nocturno del modelo (`.github/workflows/`).
 - [x] Versiones fijadas (`requirements.txt`, `nexus/requirements.txt`,
       `requirements-dev.txt`, `requirements.lock`) con revisión semanal de Dependabot.
 - [x] Análisis de vulnerabilidades y control de secretos
