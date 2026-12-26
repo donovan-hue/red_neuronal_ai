@@ -1,5 +1,11 @@
 # red_neuronal_ai
 
+[![CI](https://github.com/donovan-hue/red_neuronal_ai/actions/workflows/ci.yml/badge.svg)](https://github.com/donovan-hue/red_neuronal_ai/actions/workflows/ci.yml)
+[![CodeQL](https://github.com/donovan-hue/red_neuronal_ai/actions/workflows/codeql.yml/badge.svg)](https://github.com/donovan-hue/red_neuronal_ai/actions/workflows/codeql.yml)
+[![Nightly](https://github.com/donovan-hue/red_neuronal_ai/actions/workflows/nightly.yml/badge.svg)](https://github.com/donovan-hue/red_neuronal_ai/actions/workflows/nightly.yml)
+[![License: MIT](https://img.shields.io/github/license/donovan-hue/red_neuronal_ai?label=license)](LICENSE)
+[![Python](https://img.shields.io/badge/python-3.10%2B-blue)](https://www.python.org)
+
 > El asistente se muestra en la interfaz como **Sábado**. El repositorio y las
 > variables de entorno conservan el nombre técnico `NEXUS` para no romper el
 > despliegue ni el clon de Termux.
