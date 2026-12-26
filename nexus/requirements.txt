@@ -2,5 +2,5 @@
 # requieren ruedas que Termux no siempre ofrece (ver docs/TERMUX.md).
 numpy==2.2.6
 httpx==0.29.0
-tokenizers==0.21.1
+tokenizers==1.0.0
 torch==2.5.1
