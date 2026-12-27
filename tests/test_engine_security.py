@@ -130,6 +130,27 @@ class RouterTests(unittest.TestCase):
         router = engine.RouterEngine({"routing": {"default": "api"}}, {"local": local})
         self.assertEqual(router.complete("p", task="calcular"), "local")
 
+    def test_auto_routing_does_not_fall_back_to_local_when_route_is_missing(self):
+        local = self.Fake("local")
+        cfg = {"provider": "auto", "routing": {"mode": "auto", "default": "openai", "tasks": {}}}
+        with patch.object(engine, "LocalHTTPEngine") as local_http, \
+             patch.object(engine, "_build_engines", return_value={"local": local}):
+            local_http.return_value.available.return_value = False
+            selected = engine.make_engine(cfg)
+            with self.assertRaisesRegex(RuntimeError, "openai"):
+                selected.complete("p")
+        self.assertEqual(local.calls, 0)
+
+    def test_auto_routing_keeps_a_single_engine_when_its_route_exists(self):
+        local = self.Fake("local")
+        cfg = {"provider": "auto", "routing": {"mode": "auto", "default": "local", "tasks": {}}}
+        with patch.object(engine, "LocalHTTPEngine") as local_http, \
+             patch.object(engine, "_build_engines", return_value={"local": local}):
+            local_http.return_value.available.return_value = False
+            selected = engine.make_engine(cfg)
+        self.assertIs(selected, local)
+        self.assertEqual(selected.complete("p"), "local")
+
 
 if __name__ == "__main__":
     unittest.main()

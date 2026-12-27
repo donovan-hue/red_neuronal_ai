@@ -5,6 +5,7 @@ import base64
 import binascii
 import os
 import re
+import tempfile
 from pathlib import Path
 
 from rag import html_to_text
@@ -67,8 +68,21 @@ def save(name, *, text=None, content_base64=None):
         raise IngestError("el documento no contiene texto suficiente")
     UPLOADS.mkdir(parents=True, exist_ok=True)
     target = UPLOADS / name
-    target.write_bytes(raw)
-    os.chmod(target, 0o600)
+    fd, temporary = tempfile.mkstemp(prefix=".upload-", dir=UPLOADS)
+    try:
+        with os.fdopen(fd, "wb") as stream:
+            stream.write(raw)
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.chmod(temporary, 0o600)
+        os.replace(temporary, target)
+        temporary = None
+    finally:
+        if temporary is not None:
+            try:
+                os.unlink(temporary)
+            except OSError:
+                pass
     try:
         relative = str(target.relative_to(ROOT))
     except ValueError:

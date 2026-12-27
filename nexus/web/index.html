@@ -42,6 +42,7 @@
     <button class="btn ghost" id="b-eval" data-admin type="button" hidden>Benchmark</button>
     <button class="btn ghost" id="b-train" data-admin type="button" hidden>Entrenar</button>
     <button class="btn ghost" id="b-cfg" data-admin type="button" hidden>Config</button>
+    <button class="btn ghost" id="b-mcp" data-admin type="button" hidden aria-controls="mcp-panel">MCP</button>
     <button class="btn ghost hide-sm" id="b-export" type="button">Exportar</button>
     <button class="btn ghost" id="b-logout" data-auth type="button" hidden>Salir</button>
   </div>
@@ -73,6 +74,19 @@
       <div id="st"></div>
       <canvas id="loss" width="640" height="150" aria-label="Curva de pérdida de validación"></canvas>
       <p class="note">Curva de pérdida en validación del último entrenamiento.</p>
+    </section>
+
+    <section class="card" id="mcp-panel" data-admin-panel hidden aria-labelledby="mcp-title">
+      <h2 id="mcp-title">Conexiones MCP</h2>
+      <div id="mcp-status" role="status" aria-live="polite">
+        <p class="note">Pulsa «MCP» para consultar el estado.</p>
+      </div>
+      <div class="mcp-actions">
+        <button class="btn primary" id="mcp-connect" type="button">Conectar</button>
+        <button class="btn ghost" id="mcp-disconnect" type="button">Desconectar</button>
+        <button class="btn ghost" id="mcp-refresh" type="button">Actualizar</button>
+      </div>
+      <p class="note" id="mcp-note">Sólo servidores definidos en nexus/config.json; sin credenciales en la web.</p>
     </section>
 
     <section class="card" data-admin-panel hidden>

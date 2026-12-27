@@ -9,7 +9,8 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     PORT=8080 \
     NEXUS_HOST=0.0.0.0 \
     NEXUS_MEMORY_DB=/app/state/memory.sqlite \
-    NEXUS_CONVERSATION_DB=/app/state/conversations.sqlite
+    NEXUS_CONVERSATION_DB=/app/state/conversations.sqlite \
+    NEXUS_RAG_INDEX=/app/state/rag_index.json.gz
 
 WORKDIR /app
 

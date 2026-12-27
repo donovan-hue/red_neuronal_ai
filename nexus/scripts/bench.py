@@ -45,6 +45,8 @@ def main(argv=None) -> int:
     parser.add_argument("--tokens", type=int, default=32)
     parser.add_argument("--prompt", default="Resume en una frase que es NEXUS.")
     parser.add_argument("--json", action="store_true")
+    parser.add_argument("--require-model", action="store_true",
+                        help="devuelve error si el motor local no está disponible")
     args = parser.parse_args(argv)
 
     sys.path.insert(0, str(SRC))
@@ -80,7 +82,7 @@ def main(argv=None) -> int:
               f"RSS {result['rss_kb'] // 1024} MB)")
     else:
         print(f"[bench] no disponible: {result.get('reason', 'sin checkpoint')}")
-    return 0
+    return 1 if args.require_model and result["status"] != "ok" else 0
 
 
 if __name__ == "__main__":

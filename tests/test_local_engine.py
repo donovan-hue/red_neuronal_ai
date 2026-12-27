@@ -6,6 +6,7 @@ import threading
 import unittest
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from types import SimpleNamespace
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "nexus" / "src"))
@@ -155,6 +156,16 @@ class LocalModelTests(unittest.TestCase):
         self.assertEqual(server.clean_local_answer("recall"), "")
         self.assertEqual(server.clean_local_answer("Hola\nrecall\n¿Cómo estás?"), "Hola\n¿Cómo estás?")
 
+    def test_multiline_action_is_not_part_of_the_visible_answer(self):
+        import server
+        raw = ('Accion: {\n  "tool": "calc",\n  "args": {"expr": "2+2"}\n}\n'
+               'Respuesta final: 4')
+        self.assertEqual(server.clean_local_answer(raw), "4")
+        cleaner = server._LocalStreamCleaner()
+        visible = "".join(cleaner.push(piece) for piece in (raw[:12], raw[12:35], raw[35:]))
+        visible += cleaner.finish()
+        self.assertEqual(visible, "4")
+
     def test_prompt_demands_the_actual_task_and_no_repetition(self):
         import server
         prompt = server.LOCAL_SYSTEM_PROMPT
@@ -179,6 +190,30 @@ class LocalModelTests(unittest.TestCase):
         self.assertTrue(eng.available())
         self.assertEqual(eng.complete("hola", max_new=8), "Hola, soy Sábado.")
         self.assertEqual(eng.info()["provider"], "local_llm")
+
+    def test_native_local_engine_info_marks_it_local(self):
+        native = object.__new__(engine.LocalEngine)
+        native.step = 12
+        native.val = 0.25
+        native.model = SimpleNamespace(n_params=1_000_000)
+        info = native.info()
+        self.assertTrue(info["local"])
+        self.assertEqual(info["kind"], "local")
+
+    def test_native_local_engine_uses_messages_for_direct_generation(self):
+        native = object.__new__(engine.LocalEngine)
+        native.torch = None
+        seen = []
+
+        def stop_after_prompt(prompt):
+            seen.append(prompt)
+            raise RuntimeError("fin de la prueba")
+
+        native._prepare = stop_after_prompt
+        messages = [{"role": "user", "content": "hola"}]
+        with self.assertRaisesRegex(RuntimeError, "fin de la prueba"):
+            native.complete("", messages=messages)
+        self.assertEqual(seen, [engine.render_prompt(messages)])
 
     def test_native_local_engine_streams(self):
         eng = engine.LocalHTTPEngine(self.cfg, f"http://127.0.0.1:{self.port}")

@@ -8,20 +8,16 @@ verificación técnica; este archivo es la hoja de ruta.
 Las tareas condicionadas requieren decisión explícita del propietario. No subir
 secretos ni datos privados.
 
-**Estado al 2026-12-25:** bloques 1, 3 (cliente), 4, 6, 7, 9 y la parte de
-documentación/despliegue están implementados y cubiertos por pruebas locales.
+**Estado al 2026-12-26:** el candidato v3 está en cambios locales sin confirmar ni
+publicar. La validación de esta pasada usa el `.venv` del workspace y dobles de
+prueba; no certifica Android/Termux, KRONOS real, modelos reales, claves ni archivos
+personales. Los resultados históricos de otras ejecuciones no se reutilizan como
+evidencia de esta v3.
 
-Además se verificó en un **Android real con Termux** (aarch64, Python 3.14.11,
-numpy 2.5.5 del sistema, node 26.15.1): 133 pruebas unittest en verde, `ruff`
-limpio, hash del modelo OK, `checklist_local` 27 ok / 0 fallos / 1 bloqueado,
-servidor arriba con `/api/health` 200, estáticos 200, OpenAPI 200 y errores
-400/403/503/404 correctos. El cliente MCP se conectó al **KRONOS MCP real**
-(184 herramientas, lista blanca y bloqueo de no autorizadas verificados); una
-respuesta `ok:true` de KRONOS necesita su backend autenticado. Sin `torch` el
-transformer local no se puede cargar en el teléfono.
-
-Evidencia por bloque: `tests/`, `checklist_local/server.py --run`,
-`nexus/docs/ROADMAP.md`.
+Una casilla `[x]` significa implementación y verificación local/simulada; una tarea
+que necesita un dispositivo, credenciales, datos personales o una decisión del
+propietario permanece `[ ]`. Evidencia por bloque: `tests/`,
+`checklist_local/server.py --run` y `nexus/docs/ROADMAP.md`.
 
 ## 1. Seguridad, privacidad y control local
 
@@ -46,23 +42,26 @@ Evidencia por bloque: `tests/`, `checklist_local/server.py --run`,
 
 ## 2. Android, Termux y operación individual
 
-- [x] Instalado en el teléfono real: Android aarch64, Termux, Python 3.14.11,
-      node 26.15.1, repo en `~/red_neuronal_ai` (rama del PR).
-- [x] NumPy 2.5.5 disponible como paquete de Termux; `tokenizers` 0.23.3 requiere
-      `LD_PRELOAD=$PREFIX/lib/libpython3.14.so`; `torch` no existe para Android y
-      queda documentado como alternativa el arnés determinista o un proveedor API.
-- [ ] Descargar el checkpoint, ejecutar el modelo local y medir memoria, latencia,
-      batería y temperatura: imposible sin `torch` en el dispositivo.
-- [x] Inicio del servidor y API probados en el teléfono: `/api/health` 200,
-      estáticos 200, OpenAPI 200, `/api/ready` 503 sin motor, validaciones 400,
-      admin 403, historial 503, desconocido 404 y SSE de error saneado. El chat real
-      queda pendiente de motor; la autenticación se probó en Linux.
+- [ ] Validar la instalación en un teléfono real con Termux: Android, Python, Node,
+      permisos y ruta `~/red_neuronal_ai`. La copia del workspace no es evidencia del
+      dispositivo.
+- [ ] Comprobar en Termux las versiones de NumPy y `tokenizers`, incluido el
+      `LD_PRELOAD` si lo requiere el paquete. `torch` no está disponible para Android;
+      el servidor ligero usa arnés, `mini` o `llama.cpp`, sin instalarlo.
+- [ ] Descargar artefactos y ejecutar un modelo local real, midiendo memoria,
+      latencia, batería y temperatura. Requiere archivos/modelo y `llama.cpp`; no se
+      afirma esa validación. El motor nativo PyTorch sigue sin poder cargarse en
+      Android sin `torch`.
+- [ ] Probar en el teléfono `/api/health`, estáticos, OpenAPI, `/api/ready`,
+      validaciones, admin, historial, 404 y SSE. En el workspace se verificó el
+      arranque local y `/api/health` 200; el chat real queda pendiente de motor.
 - [x] Sin llamadas a proveedores cuando no hay claves ni motor `api`
       (`checklist_local` → `local_only`, `tests/test_engine_security.py`).
 - [x] Errores comprensibles: configuración validada al iniciar, `/api/ready`,
       mensajes de ingestión y de tareas (`tests/test_config.py`, `test_storage_ingest.py`).
 - [x] Guía de instalación, operación, actualización y recuperación en
-      `nexus/docs/TERMUX.md`.
+      `nexus/docs/TERMUX.md`, con un único `.venv` y dependencias ligeras; falta
+      comprobarla en el dispositivo.
 
 ## 3. Integración NEXUS ↔ KRONOS MCP
 
@@ -77,18 +76,21 @@ Evidencia por bloque: `tests/`, `checklist_local/server.py --run`,
       todos los clientes al apagar.
 - [x] Pruebas de desconexión, permisos, entradas inválidas y salidas maliciosas con
       un servidor MCP falso (`tests/fixtures/mcp_echo.py`).
-- [x] Configuración de proveedor real (`set_provider.sh`, `nexus/.env` con
-      permisos 600) y token solo cuando hay exposición.
-- [x] Motor de lenguaje real en el teléfono (llama.cpp + `local_llm`) y validación de
-      claves al guardarlas.
-- [x] Apertura tipo app: atajo de Termux:Widget, arranque con Termux:Boot y
-      manifiesto instalable con iconos y service worker.
-- [x] Instalación de un solo paso en Termux (`install_termux.sh`,
-      `serve_termux.sh`, `docs/INSTALL.md`).
-- [x] Motor entrenado sin torch: red siamesa NumPy (`./run.sh mini-train`) que
-      responde con el pasaje más relevante del corpus.
+- [x] Scripts de configuración de proveedor (`set_provider.sh`) y `nexus/.env` con
+      permisos 600; las claves se mantienen fuera de Git. La validación con un
+      proveedor real queda pendiente y requiere credenciales del propietario.
+- [ ] Motor de lenguaje real en el teléfono (llama.cpp + `local_llm`) y validación de
+      claves al guardarlas: requiere artefactos, dispositivo y/o credenciales.
+- [ ] Apertura tipo app en el teléfono: atajo de Termux:Widget, arranque con
+      Termux:Boot y manifiesto instalable. Los assets existen; falta validarla en
+      Android.
+- [x] Instalación de un solo paso implementada (`install_termux.sh`,
+      `serve_termux.sh`, `docs/INSTALL.md`); su ejecución real en Termux sigue pendiente.
+- [ ] Entrenamiento real del modelo sin torch: la red siamesa NumPy
+      (`bash nexus/run.sh mini-train`) está implementada, pero requiere corpus y
+      ejecución con tus datos; no se certifica con un corpus personal aquí.
 - [x] Sin motor LLM el servidor responde con el arnés determinista y la UI lo
-      muestra como «arnés sin LLM» (`nexus/src/harness.py`, 9 pruebas).
+      muestra como «arnés sin LLM» (`nexus/src/harness.py`, pruebas locales).
 - [x] Interfaz responsive (móvil, tablet, escritorio), temas claro/oscuro,
       panel lateral y controles de administración ocultos salvo admin.
 - [x] Blindaje de exposición: loopback por defecto en los tres servidores,
@@ -96,12 +98,10 @@ Evidencia por bloque: `tests/`, `checklist_local/server.py --run`,
 - [x] API compatible con OpenAI (`/v1/models`, `/v1/chat/completions`, streaming
       SSE `chat.completion.chunk`, autenticación y límites compartidos).
 - [x] NEXUS como servidor MCP por stdio (`nexus/src/mcp_server.py`,
-      `./run.sh mcp`, pruebas de protocolo y de ida y vuelta por stdio).
-- [x] Conexión completa en Termux con el KRONOS MCP real: handshake, 184
-      herramientas, `allow_tools` deja solo la autorizada, bloqueo de las demás y
-      registro `mcp_kronos_*` con descripción `[MCP no confiable]`. Las llamadas al
-      backend devuelven 401/`UPSTREAM_TIMEOUT` porque su backend no está
-      autenticado/levantado; falta una respuesta `ok:true`.
+      `bash nexus/run.sh mcp`, pruebas de protocolo y de ida y vuelta por stdio).
+- [ ] Conexión completa en Termux con KRONOS MCP real: handshake, lista blanca,
+      bloqueo de herramientas no autorizadas y registro `mcp_kronos_*`. Requiere el
+      servidor y backend reales; una respuesta `ok:true` todavía no está validada.
 - [x] Documentación conjunta y ejemplo de configuración privada
       (`nexus/docs/TERMUX.md` §5, `nexus/config.json` → `mcp`).
 
@@ -178,9 +178,9 @@ Evidencia por bloque: `tests/`, `checklist_local/server.py --run`,
 
 - [x] Pruebas unitarias, de integración, de carga y de concurrencia
       (`tests/`, `nexus/scripts/loadtest.py`).
-- [x] CI de GitHub en verde (PR #4): lint + mypy, unittest 3.10-3.13, cobertura,
+- [x] Workflows de CI implementados (lint + mypy, unittest 3.10-3.13, cobertura,
       contratos locales, `pip-audit`, CodeQL, imagen Docker con healthcheck y
-      nocturno del modelo (`.github/workflows/`).
+      nocturno del modelo). La ejecución de CI de esta v3 queda pendiente de publicar.
 - [x] Versiones fijadas (`requirements.txt`, `nexus/requirements.txt`,
       `requirements-dev.txt`, `requirements.lock`) con revisión semanal de Dependabot.
 - [x] Análisis de vulnerabilidades y control de secretos
@@ -195,10 +195,12 @@ Evidencia por bloque: `tests/`, `checklist_local/server.py --run`,
       abiertas con su motivo.
 - [x] Diff sin secretos ni artefactos grandes (`tests/test_no_secrets.py`,
       `.gitignore`, `.dockerignore`).
-- [x] Suite y panel local en verde: `python -m unittest discover -s tests`,
-      `python checklist_local/server.py --run`, `nexus_single.py selftest`.
+- [x] Suite y panel local en verde con `.venv/bin/python`: **273 pruebas unittest**,
+      `checklist_local/server.py --run` (**27 ok, 0 fallos, 1 bloqueado: `nexus_runtime`**)
+      y `nexus_single.py selftest` (**84/84**). El bloqueo no se certifica como resuelto.
 - [ ] Verificar el flujo completo en el teléfono real con NEXUS y KRONOS MCP.
-- [x] Cambios subidos a la rama de la sesión y PR abierto sin fusionar.
+- [ ] Confirmar, subir la rama y abrir un PR: no se hizo commit, push ni PR en esta
+      fase; requiere la siguiente autorización del propietario.
 - [ ] Fusionar el PR solo con autorización explícita del propietario.
 
 ## Bloqueos conocidos
@@ -206,6 +208,6 @@ Evidencia por bloque: `tests/`, `checklist_local/server.py --run`,
 | Tema | Motivo | Qué haría falta |
 | --- | --- | --- |
 | `nexus_runtime` en `checklist_local` | faltan `torch`/`tokenizers` en este entorno | instalar `nexus/requirements.txt` en una máquina con ruedas |
-| Termux real | no hay dispositivo Android accesible | ejecutar `nexus/docs/TERMUX.md` en el teléfono |
+| Termux real | el workspace no es un dispositivo Android | ejecutar `nexus/docs/TERMUX.md` en el teléfono y registrar evidencia |
 | KRONOS MCP real | backend privado no disponible | apuntar `mcp.servers.kronos` al servidor y probar una herramienta |
-| Reentrenamiento | sin GPU ni `torch` aquí | `nexus/run.sh train` en máquina con GPU |
+| Reentrenamiento | sin GPU ni `torch` aquí | `bash nexus/run.sh train` en una máquina con GPU |

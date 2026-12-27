@@ -97,7 +97,11 @@ def build_server(allow=None, config_path=None):
     if os.path.exists(path):
         import config as config_module
         cfg = config_module.load(path)
-        allow = allow or ((cfg.get("agent") or {}).get("tools") or None)
+        if allow is None:
+            allow = (cfg.get("agent") or {}).get("tools")
+    # Sin una lista explícita o configurada, MCP no expone herramientas.
+    if allow is None:
+        allow = []
     registry = tools.build_registry(cfg, index=None, memory=None, allow=allow)
     return NexusMCPServer(registry)
 
@@ -107,7 +111,9 @@ def main(argv=None):
     parser.add_argument("--allow", help="lista de herramientas separadas por coma")
     parser.add_argument("--config", help="ruta de config.json")
     args = parser.parse_args(argv)
-    allow = [item.strip() for item in args.allow.split(",") if item.strip()] if args.allow else None
+    allow = None
+    if args.allow is not None:
+        allow = [item.strip() for item in args.allow.split(",") if item.strip()]
     try:
         server = build_server(allow=allow, config_path=args.config)
     except Exception as exc:  # configuración inválida: se informa y se cierra

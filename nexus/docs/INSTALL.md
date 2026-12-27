@@ -14,26 +14,31 @@ bash nexus/scripts/serve_termux.sh
 Luego abre `http://127.0.0.1:8080` en el navegador del teléfono.
 
 - `install_termux.sh` instala `python`, `nodejs`, `curl` y `ruff` con `pkg`, crea
-  `.venv` con `--system-site-packages` (usa el numpy de Termux), instala Flask y
-  httpx, comprueba el hash de `modelo.npz`, ejecuta las pruebas y entrena el modelo
-  pequeño del corpus.
+  `.venv` con `--system-site-packages`, instala NumPy, HTTPX y Flask desde
+  `nexus/requirements-termux.txt`, comprueba el hash de `modelo.npz`, ejecuta las
+  pruebas y entrena el modelo pequeño del corpus.
 - `serve_termux.sh` cierra instancias anteriores, arranca el servidor y espera a que
   `/api/health` responda. `--stop` lo detiene.
-- No hay `torch` en Android: el motor disponible es el arnés determinista más el
-  modelo `mini` entrenado en tu corpus.
+- Para ejecutar las pruebas manualmente, usa `.venv/bin/python -m unittest discover -s tests`
+  desde la raíz; el `python3` del sistema puede no tener Flask instalado.
+- No hay `torch` en Android: puedes usar el arnés determinista, el modelo `mini`
+  entrenado en tu corpus o un servidor local `llama.cpp`; un proveedor con clave es
+  opcional.
 
 ## 2. Linux
 
 ```bash
 git clone https://github.com/donovan-hue/red_neuronal_ai.git
 cd red_neuronal_ai
-python3 -m venv .venv && .venv/bin/pip install -r requirements.txt
-.venv/bin/pip install flask httpx ruff
-./run.sh serve
+python3 -m venv .venv
+.venv/bin/python -m pip install -r requirements.txt -r nexus/requirements-termux.txt
+.venv/bin/python -m pip install ruff
+bash nexus/run.sh serve
 ```
 
-Con GPU y `torch` instalado, `./run.sh data && ./run.sh train` prepara el modelo
-grande; sin él, el servidor usa arnés y `mini`.
+Con GPU y `torch` instalado, instala `nexus/requirements.txt` y ejecuta
+`bash nexus/run.sh data && bash nexus/run.sh train` para preparar el modelo grande;
+sin él, el servidor usa el arnés y `mini`.
 
 ## 3. Docker
 
@@ -123,12 +128,12 @@ bash nexus/scripts/set_provider.sh   # 1 Gemini gratis · 2 OpenAI · 3 Anthropi
 El script **prueba la clave con una petición real** antes de darla por buena.
 
 **Orden de preferencia del motor** (`provider: auto`): servidor local si responde →
-proveedor con clave → motor NumPy entrenado en el dispositivo.
+proveedor con clave → arnés determinista y modelo `mini` si no hay ningún motor.
 
 ## 4b. Detalle del modelo entrenado aquí
 
 Sin `torch`, Sábado responde cálculo, fecha y corpus con el arnés y el modelo `mini`.
-Para conversación abierta, conecta un proveedor:
+Para conversación abierta, conecta un servidor local `llama.cpp` o un proveedor:
 
 ```bash
 bash nexus/scripts/set_provider.sh

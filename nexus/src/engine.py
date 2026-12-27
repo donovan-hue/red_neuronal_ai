@@ -65,7 +65,7 @@ class LocalEngine:
         self.tok = Tok(tk_path)
         ck = os.path.join(ROOT, cfg["train"]["ckpt"])
         if not os.path.exists(ck):
-            raise SystemExit(f"falta checkpoint {ck}; ejecuta: python3 src/train.py o ./get_model.sh")
+            raise RuntimeError(f"falta checkpoint {ck}; ejecuta: python3 src/train.py o ./get_model.sh")
         self.model, meta = load_model(ck, self.tok.vocab, device)
         self.step = meta.get("step")
         self.val = meta.get("losses", {}).get("val")
@@ -87,6 +87,8 @@ class LocalEngine:
     def complete(self, prompt, max_new=320, temperature=0.6, top_k=200, top_p=0.92,
                  stop=None, messages=None, stream_cb=None):
         torch = self.torch
+        if messages is not None:
+            prompt = render_prompt(messages)
         ids = self._prepare(prompt)
         self.last_usage = {"in": len(ids), "out": 0}
         tensor = torch.tensor([ids], dtype=torch.long)
@@ -168,7 +170,7 @@ class LocalEngine:
                 yield text
 
     def info(self):
-        return {"kind": "local", "step": self.step, "val_loss": self.val,
+        return {"kind": "local", "local": True, "step": self.step, "val_loss": self.val,
                 "params_M": round(self.model.n_params / 1e6, 2)}
 
 
@@ -487,12 +489,8 @@ class APIEngine:
         if not permitted:
             raise RuntimeError("presupuesto diario de tokens agotado")
 
-    def complete(self, prompt, max_new=600, temperature=0.4, top_k=None, top_p=None,
-                 stop=None, messages=None, stream_cb=None):
-        if self._private_blocked():
-            raise RuntimeError("proveedores externos deshabilitados en modo privado")
-        msgs = messages or self._messages_from_prompt(prompt)
-        url, body, hdr = self._payload(msgs, max_new, temperature, stop=stop)
+    def _reserve_budget(self, prompt, max_new):
+        """Reserva llamada y tokens antes de cualquier intento de red."""
         daily_limit = os.environ.get("NEXUS_API_DAILY_CALL_LIMIT", "")
         if daily_limit:
             import limits
@@ -507,6 +505,15 @@ class APIEngine:
             if not permitted:
                 raise RuntimeError("cuota diaria de llamadas al proveedor agotada")
         self._daily_budget(len(prompt) // 3 + max_new)
+
+    def complete(self, prompt, max_new=600, temperature=0.4, top_k=None, top_p=None,
+                 stop=None, messages=None, stream_cb=None, _budget_reserved=False):
+        if self._private_blocked():
+            raise RuntimeError("proveedores externos deshabilitados en modo privado")
+        msgs = messages or self._messages_from_prompt(prompt)
+        url, body, hdr = self._payload(msgs, max_new, temperature, stop=stop)
+        if not _budget_reserved:
+            self._reserve_budget(prompt, max_new)
         d = self._post_json(url, body, hdr)
         k = self.p["kind"]
         if k == "openai":
@@ -526,7 +533,7 @@ class APIEngine:
         return []
 
     def stream(self, prompt, **kw):
-        """Streaming SSE del proveedor; si no esta disponible, degrada a trozos."""
+        """Streaming SSE; el fallback sólo es válido antes de emitir texto."""
         if self._private_blocked():
             raise RuntimeError("proveedores externos deshabilitados en modo privado")
         msgs = kw.pop("messages", None) or self._messages_from_prompt(prompt)
@@ -534,9 +541,11 @@ class APIEngine:
         temperature = kw.pop("temperature", 0.4)
         stop = kw.pop("stop", None)
         kw.pop("stream_cb", None)
-        self._daily_budget(len(prompt) // 3 + max_new)
+        # Streaming también consume la cuota de llamadas, no sólo tokens.
+        self._reserve_budget(prompt, max_new)
         url, body, hdr = self._payload(msgs, max_new, temperature, stop=stop, stream=True)
         body = {k: v for k, v in body.items() if v is not None}
+        emitted = False
         try:
             with self.httpx.stream("POST", url, json=body, headers=hdr, timeout=self.timeout) as r:
                 self._check(r)
@@ -556,11 +565,15 @@ class APIEngine:
                         continue
                     chunk = self._delta(event)
                     if chunk:
+                        emitted = True
                         yield chunk
         except (self.httpx.HTTPError, ProviderError) as exc:
+            if emitted:
+                # No mezclar A + FALLBACK en una misma respuesta streaming.
+                raise
             LOG.warning("stream_unavailable error=%s", type(exc).__name__)
             text = self.complete(prompt, messages=msgs, max_new=max_new,
-                                 temperature=temperature, stop=stop)
+                                 temperature=temperature, stop=stop, _budget_reserved=True)
             for i in range(0, len(text), 24):
                 yield text[i:i + 24]
 
@@ -587,20 +600,39 @@ class RouterEngine:
     """Elige motor por tarea segun la tabla de coste/capacidad de la configuracion."""
     kind = "router"
 
-    def __init__(self, cfg, engines):
+    def __init__(self, cfg, engines, *, strict=False):
         self.cfg = cfg
         self.engines = engines
         self.routing = cfg.get("routing") or {}
+        self.strict = bool(strict)
         self.last_kind = None
+        self.last_engine = None
 
     def _pick(self, task):
         table = self.routing.get("tasks") or {}
         name = table.get(task or "") or self.routing.get("default") or "local"
         engine = self.engines.get(name)
         if engine is None:
-            engine = self.engines.get("local") or next(iter(self.engines.values()))
+            if self.strict:
+                raise RuntimeError(f"motor de ruta no disponible: {name}")
+            # Compatibilidad para routers construidos manualmente: el fallback
+            # explícito sólo se usa cuando el motor no fue registrado.
+            engine = self.engines.get("local")
+            if engine is None and self.engines:
+                engine = next(iter(self.engines.values()))
+        if engine is None:
+            raise RuntimeError("no hay motores disponibles para enrutar")
+        self.last_engine = engine
         self.last_kind = engine.kind
         return engine
+
+    @property
+    def last_usage(self):
+        return getattr(self.last_engine, "last_usage", {"in": 0, "out": 0})
+
+    @property
+    def last_cost(self):
+        return getattr(self.last_engine, "last_cost", 0.0)
 
     def complete(self, prompt, task=None, **kw):
         return self._pick(task).complete(prompt, **kw)
@@ -613,22 +645,41 @@ class RouterEngine:
         return local.choice(prompt, options) if local is not None else []
 
     def info(self):
+        infos = [e.info() for e in self.engines.values()]
         return {"kind": "router", "last": self.last_kind,
-                "engines": [e.info() for e in self.engines.values()],
-                "routing": self.routing}
+                "local": bool(infos) and all(bool(item.get("local")) for item in infos),
+                "engines": infos, "routing": self.routing, "strict": self.strict}
 
 
 def _build_engines(cfg, force=None):
     engines = {}
-    if force in (None, "local", "auto") or (cfg.get("routing") or {}).get("mode") == "auto":
+    routing = cfg.get("routing") or {}
+    if force in (None, "local", "auto") or routing.get("mode") == "auto":
         try:
             engines["local"] = LocalEngine(cfg)
         except Exception as exc:
             LOG.info("local_engine_unavailable reason=%s", type(exc).__name__)
     try:
-        engines["api"] = APIEngine(cfg, None if force in (None, "auto") else (force if force != "local" else None))
-    except Exception:
-        pass
+        api = APIEngine(cfg, None if force in (None, "auto") else (force if force != "local" else None))
+        engines["api"] = api
+        # El alias ``api`` no debe ocultar el nombre real del proveedor: las
+        # rutas configuradas usan nombres como ``openai`` o ``local_llm``.
+        provider_name = getattr(api, "name", None)
+        if provider_name:
+            engines.setdefault(provider_name, api)
+    except Exception as exc:
+        LOG.info("api_engine_unavailable reason=%s", type(exc).__name__)
+    # Registrar cada destino explícito permite que el router elija el proveedor
+    # configurado, en lugar de caer a ``local`` por una diferencia de claves.
+    targets = {routing.get("default")}
+    targets.update((routing.get("tasks") or {}).values())
+    for name in targets:
+        if not name or name == "local" or name in engines:
+            continue
+        try:
+            engines[name] = APIEngine(cfg, name)
+        except Exception as exc:
+            LOG.info("route_engine_unavailable engine=%s reason=%s", name, type(exc).__name__)
     return engines
 
 
@@ -651,11 +702,17 @@ def make_engine(cfg, force=None):
     routing = cfg.get("routing") or {}
     if routing.get("mode") == "auto":
         engines = _build_engines(cfg, which)
-        if len(engines) > 1:
-            return RouterEngine(cfg, engines)
-        if engines:
-            return next(iter(engines.values()))
-        raise RuntimeError("no hay motor disponible: falta checkpoint local y clave de API")
+        if not engines:
+            raise RuntimeError("no hay motor disponible: falta checkpoint local y clave de API")
+        if len(engines) == 1:
+            # Un motor único sólo es suficiente si resuelve todas las rutas
+            # configuradas. Si falta uno, el router estricto debe señalarlo en
+            # lugar de sustituirlo silenciosamente por ``local``.
+            targets = {routing.get("default") or "local"}
+            targets.update((routing.get("tasks") or {}).values())
+            if all(target in engines for target in targets if target):
+                return next(iter(engines.values()))
+        return RouterEngine(cfg, engines, strict=True)
     if which != "local":
         try:
             return APIEngine(cfg, None if which == "auto" else which)

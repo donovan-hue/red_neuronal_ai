@@ -15,22 +15,31 @@ PIDFILE="${HOME:-$ROOT}/server.pid"
 
 stop_servers() {
   if [ -x "$PY" ]; then
-    "$PY" - <<'PYEOF'
+    ROOT="$ROOT" "$PY" - <<'PYEOF'
 import glob, os, signal, time
+root = os.path.realpath(os.environ['ROOT'])
+target = os.path.realpath(os.path.join(root, 'nexus', 'src', 'server.py'))
 killed = []
 for path in glob.glob('/proc/[0-9]*/cmdline'):
+    pid = int(path.split('/')[2])
+    if pid == os.getpid():
+        continue
     try:
-        cmd = open(path, 'rb').read().decode('utf-8', 'replace')
+        with open(path, 'rb') as stream:
+            raw = stream.read()
+        args = [part.decode('utf-8', 'replace') for part in raw.split(b'\0') if part]
+        cwd = os.readlink('/proc/%d/cwd' % pid)
     except OSError:
         continue
-    if 'server.py' in cmd:
-        pid = int(path.split('/')[2])
-        if pid != os.getpid():
+    for arg in args:
+        candidate = arg if os.path.isabs(arg) else os.path.join(cwd, arg)
+        if os.path.realpath(candidate) == target:
             try:
                 os.kill(pid, signal.SIGTERM)
                 killed.append(pid)
             except OSError:
                 pass
+            break
 print('   cerrados:', killed or 'ninguno')
 time.sleep(1)
 PYEOF
@@ -84,10 +93,11 @@ if [ "${1:-}" = "--status" ]; then
   code="$(health_code)"
   echo "puerto $PORT: http=$code"
   if curl -fsS -m 2 "http://127.0.0.1:$PORT/api/status" >/dev/null 2>&1; then
-    "$PY" - <<'PYEOF'
-import json, urllib.request
+    PORT="$PORT" "$PY" - <<'PYEOF'
+import json, os, urllib.request
 try:
-    data = json.load(urllib.request.urlopen('http://127.0.0.1:8080/api/status', timeout=5))
+    url = 'http://127.0.0.1:%s/api/status' % os.environ['PORT']
+    data = json.load(urllib.request.urlopen(url, timeout=5))
     print('  motor:', data.get('engine') or 'arnés determinista')
     print('  mini :', data.get('mini'))
 except Exception as exc:

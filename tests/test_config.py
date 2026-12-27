@@ -33,6 +33,10 @@ class ConfigTests(unittest.TestCase):
             (lambda c: c["agent"].update(tools=["inexistente"]), "herramientas desconocidas"),
             (lambda c: c.update(routing={"mode": "auto", "default": "nadie"}), "routing.default"),
             (lambda c: c.update(mcp={"enabled": True, "servers": {"k": {}}}), "command"),
+            (lambda c: c.update(mcp={"enabled": True, "servers": {"k": {
+                "command": "python", "enabled": "no"}}}), "enabled"),
+            (lambda c: c.update(mcp={"enabled": True, "servers": {"k": {
+                "command": "python", "timeout": 0}}}), "timeout"),
             (lambda c: c.pop("providers"), "providers"),
         ]
         for mutate, expected in cases:

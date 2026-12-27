@@ -22,18 +22,19 @@ no verificado en [nexus/docs/ROADMAP.md](nexus/docs/ROADMAP.md), y los cambios d
 esta revisión en [CHANGELOG.md](CHANGELOG.md).
 
 ```bash
-python -m pip install -r requirements.txt -r requirements-dev.txt
-python -m unittest discover -s tests      # suite completa
-python -m ruff check .                    # estilo
-python nexus_single.py selftest           # 84/84
-python checklist_local/server.py --run    # panel local
+python3 -m venv .venv
+.venv/bin/python -m pip install -r requirements.txt -r nexus/requirements-termux.txt -r requirements-dev.txt
+.venv/bin/python -m unittest discover -s tests  # suite completa simulada
+.venv/bin/python -m ruff check .                # estilo
+.venv/bin/python nexus_single.py selftest       # 84/84
+.venv/bin/python checklist_local/server.py --run # panel local
 ```
 
 ## Instalar
 
 - **Teléfono (Termux):** `bash nexus/scripts/install_termux.sh` y luego
   `bash nexus/scripts/serve_termux.sh`.
-- **Linux:** `.venv/bin/pip install -r requirements.txt && ./run.sh serve`.
+- **Linux:** crea `.venv`, instala `requirements.txt` y ejecuta `bash nexus/run.sh serve`.
 - **Docker:** `docker compose up --build -d` (publica solo en `127.0.0.1`).
 
 Detalle y comprobaciones: [`nexus/docs/INSTALL.md`](nexus/docs/INSTALL.md).
@@ -41,10 +42,10 @@ Detalle y comprobaciones: [`nexus/docs/INSTALL.md`](nexus/docs/INSTALL.md).
 ## Demostrador clásico
 
 ```bash
-python -m pip install -r requirements.txt
-python main.py                 # entrena XOR y escribe modelo.npz
-python predecir.py
-python interactuar.py
+.venv/bin/python -m pip install -r requirements.txt
+.venv/bin/python main.py                 # entrena XOR y escribe modelo.npz
+.venv/bin/python predecir.py
+.venv/bin/python interactuar.py
 ```
 
 El checkpoint NPZ se carga con `allow_pickle=False`. No se admiten checkpoints pickle.
@@ -57,8 +58,8 @@ Red siamesa NumPy que se entrena en tu corpus y devuelve el pasaje más relevant
 Corre en Android porque no necesita `torch`:
 
 ```bash
-./run.sh mini-train --steps 240      # crea nexus/models/mini.npz + mini.json
-./run.sh mini-train --docs 500       # usa hasta 500 pasajes
+bash nexus/run.sh mini-train --steps 240  # crea nexus/models/mini.npz + mini.json
+bash nexus/run.sh mini-train --docs 500   # usa hasta 500 pasajes
 ```
 
 Con el modelo entrenado, el servidor responde preguntas de corpus (`¿quién es…?`)
@@ -70,7 +71,7 @@ Sábado expone una API compatible con OpenAI y un servidor MCP. Guía completa e
 `nexus/docs/INTEGRACION.md`; ejemplo ejecutable en `nexus/examples/cliente_sabado.py`.
 
 ```bash
-python3 nexus/examples/cliente_sabado.py "escribe un guion de 30 segundos"
+.venv/bin/python nexus/examples/cliente_sabado.py "escribe un guion de 30 segundos"
 ```
 
 ## Modo desarrollo
@@ -117,14 +118,14 @@ bash nexus/scripts/set_provider.sh      # Gemini gratis / OpenAI / Anthropic, co
 ```
 
 Con `provider: auto` el motor prefiere el servidor local si responde (`127.0.0.1:8081`),
-luego el proveedor con clave y, si no hay nada, el motor NumPy. Detalle en
-`nexus/docs/INSTALL.md`.
+luego el proveedor con clave; si no hay ninguno, el servidor usa el arnés y el modelo
+`mini`. Detalle en `nexus/docs/INSTALL.md`.
 
 ## Conectar un modelo de lenguaje real
 
-Sin `torch` en el teléfono, la única forma de tener conversación abierta es un
-proveedor con clave (Gemini tiene capa gratis). La clave se guarda en `nexus/.env`
-con permisos `600`, fuera de Git:
+Sin `torch` en el teléfono, la conversación abierta puede usar un servidor local
+`llama.cpp` o un proveedor con clave (Gemini tiene capa gratis). Para un proveedor,
+la clave se guarda en `nexus/.env` con permisos `600`, fuera de Git:
 
 ```bash
 bash nexus/scripts/set_provider.sh      # elige proveedor y pega la clave
@@ -153,22 +154,20 @@ abiertas: las declara fuera de su alcance.
 ## NEXUS
 
 ```bash
-cd nexus
-./run.sh setup                # dependencias, corpus y dataset
-./run.sh train                # entrenar
-./run.sh serve                # interfaz y API en :8080
-./run.sh eval --arms rawlm,lm_cot,tools,tools+router --n 6
-./run.sh test                 # suite unittest
-./run.sh lint                 # ruff + node --check
-./run.sh bench                # tokens/s (o "no disponible" sin torch)
-./run.sh backup --keep 7      # copia de seguridad del estado
+bash nexus/run.sh setup                # dependencias, corpus y dataset
+bash nexus/run.sh train                # entrenar
+bash nexus/run.sh serve                # interfaz y API en :8080
+bash nexus/run.sh eval --arms rawlm,lm_cot,tools,tools+router --n 6
+bash nexus/run.sh test                 # suite unittest
+bash nexus/run.sh lint                 # ruff + node --check
+bash nexus/run.sh bench                # tokens/s (o "no disponible" sin torch)
+bash nexus/run.sh backup --keep 7      # copia de seguridad del estado
 ```
 
 Los artefactos se guardan bajo `nexus/models`, `nexus/data` y `nexus/runs`, excluidos de Git. Para descargar el checkpoint publicado:
 
 ```bash
-cd nexus
-./get_model.sh
+bash nexus/get_model.sh
 ```
 
 NEXUS deshabilita la ejecución de Python porque un subproceso con `-I` no es un sandbox. Para habilitar un proveedor API de pago, configura `NEXUS_API_TOKEN`; para acciones administrativas configura además `NEXUS_ADMIN_TOKEN`. No expongas un servidor sin esos controles en un entorno público.
@@ -205,21 +204,24 @@ curl -fsS http://127.0.0.1:8080/api/health
 curl -s http://127.0.0.1:8080/v1/models
 curl -s http://127.0.0.1:8080/v1/chat/completions \
   -H 'Content-Type: application/json' \
-  -d '{"model":"nexus","messages":[{"role":"user","content":"2+2"}]}'
+  -d '{"model":"sabado","messages":[{"role":"user","content":"2+2"}]}'
 # streaming
 curl -N http://127.0.0.1:8080/v1/chat/completions \
   -H 'Content-Type: application/json' \
-  -d '{"model":"nexus","stream":true,"messages":[{"role":"user","content":"hola"}]}'
+  -d '{"model":"sabado","stream":true,"messages":[{"role":"user","content":"hola"}]}'
 ```
 
-Sin motor responde 503 con el formato `{"error": {"message", "type", "code"}}`.
-Comparte autenticación, límite temporal y los 4 turnos concurrentes de `/api/chat`.
+`nexus` se acepta como alias de `sabado` por compatibilidad. Con un motor local
+activo, `/v1` usa una generación directa de una muestra; el arnés y los proveedores
+conservan sus rutas. Si no hay motor ni respuesta del arnés, el error usa el formato
+`{"error": {"message", "type", "code"}}`. Comparte autenticación, límite temporal y
+los 4 turnos concurrentes de `/api/chat`.
 
 ### NEXUS como servidor MCP
 
 ```bash
-./run.sh mcp --allow calc,now          # expone solo esas herramientas
-./run.sh mcp                           # expone las de `agent.tools` de la config
+bash nexus/run.sh mcp --allow calc,now  # expone solo esas herramientas
+bash nexus/run.sh mcp                   # expone las de `agent.tools` de la config
 ```
 
 Habla JSON-RPC 2.0 por `stdio`, sin abrir puertos. Ejemplo de cliente (Claude
@@ -235,12 +237,12 @@ Desktop u otro agente):
 Desde la raíz del repositorio:
 
 ```bash
-python3 nexus_single.py serve 8080
+.venv/bin/python nexus_single.py serve 8080
 ```
 
 Abre `http://127.0.0.1:8080`. Esta UI de un solo archivo es una conversación
 guionizada de demostración con avatar SVG local; no envía los mensajes a una API.
-Para hablar con el agente real usa `./run.sh serve` (o la demo del avatar en
+Para hablar con el agente real usa `bash nexus/run.sh serve` (o la demo del avatar en
 `nexus/web/avatar-demo.html`). El servidor se limita a `127.0.0.1` por defecto.
 
 El entrenamiento de la API clásica prepara una copia y solo reemplaza el modelo
@@ -255,8 +257,11 @@ sincronizan automáticamente sus modelos.
 `metricas` con la pérdida cuadrática media, precisión binaria y épocas ejecutadas.
 Opcionalmente acepta `validation: {"X": [...], "y": [...]}` y `patience` para
 detención temprana; cuando se proporcionan datos de validación se restaura el
-modelo de la época con menor pérdida de validación. Los conjuntos deben ser
-independientes; el servidor no los divide automáticamente.
+modelo de la época con menor pérdida de validación. Alternativamente, `validation_split`
+recibe una fracción estrictamente entre 0 y 1 y `seed` para crear la división con semilla fija.
+El servidor mantiene juntas las filas con la misma `X` para evitar fuga por duplicados;
+la respuesta incluye `split` con las cantidades reales de train y validation. No se
+deben combinar `validation` y `validation_split`.
 
 Los gradientes se normalizan por el tamaño del lote, por lo que la tasa de
 aprendizaje tiene una escala diferente a la de versiones anteriores. El ejemplo

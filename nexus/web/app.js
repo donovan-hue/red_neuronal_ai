@@ -302,9 +302,13 @@
           finished = true;
           card.cursor.remove();
           card.body.textContent = event.answer || '(sin respuesta)';
-          const badge = el('div', 'vb ' + (event.verify_ok ? 'vok' : 'vbad'),
-            (event.verify_ok ? '✓ verificado' : '⚠ verificador pidió revisión') +
-            ' · votos ' + (event.votes ?? 1) + '/' + (event.k ?? 1));
+          const localDirect = event.verify_ok === null;
+          const verification = localDirect ? 'modelo local · sin verificador'
+            : event.verify_ok ? '✓ verificado' : '⚠ verificador pidió revisión';
+          const voteLabel = localDirect ? 'una muestra'
+            : 'votos ' + (event.votes ?? 1) + '/' + (event.k ?? 1);
+          const badge = el('div', 'vb ' + (localDirect ? '' : event.verify_ok ? 'vok' : 'vbad'),
+            verification + ' · ' + voteLabel);
           card.body.appendChild(badge);
           if (event.verify_note) card.body.appendChild(el('div', 'note', event.verify_note));
           const sources = sourcesBlock(event.sources);
@@ -334,9 +338,11 @@
   // ------------------------------------------------------------------- estado
   function setEngine(engine) {
     if (!engine) return;
-    const label = engine.kind === 'local'
-      ? 'local ' + (engine.params_M ?? '?') + 'M'
-      : engine.kind === 'harness'
+    const label = engine.local
+      ? (engine.params_M ? 'local ' + engine.params_M + 'M' : 'local')
+      : engine.kind === 'local'
+        ? 'local ' + (engine.params_M ?? '?') + 'M'
+        : engine.kind === 'harness'
         ? 'arnés sin LLM'
         : engine.kind === 'router'
           ? 'router (' + (engine.last || 'auto') + ')'
@@ -448,11 +454,87 @@
     try {
       const response = await apiFetch('/api/status');
       if (!response.ok) return;
-      renderStatus(await response.json());
+      const data = await response.json();
+      renderStatus(data);
+      if (authRole === 'admin' || token('nexusAdminToken')) loadMcp();
     } catch (_) { /* servidor no disponible */ }
   }
 
   // ------------------------------------------------------------------- admin
+  async function adminFetch(path, options = {}) {
+    const headers = new Headers(options.headers || {});
+    const adminToken = token('nexusAdminToken');
+    if (adminToken) headers.set('X-Nexus-Admin-Token', adminToken);
+    return apiFetch(path, { ...options, headers });
+  }
+
+  function renderMcp(data) {
+    const box = $('#mcp-status');
+    box.textContent = '';
+    const summary = el('div', 'kv');
+    const connected = Number(data.connected || 0);
+    const state = data.enabled
+      ? (connected ? 'conectado · ' + connected : 'habilitado · sin conexiones')
+      : 'desactivado';
+    summary.append(el('span', null, 'estado'), el('b', null, state));
+    box.appendChild(summary);
+    if (!data.configured) {
+      box.appendChild(el('p', 'note',
+        'No hay servidores MCP configurados. Añade uno en nexus/config.json; este panel no crea comandos.'));
+    }
+    (data.servers || []).forEach(server => {
+      const item = el('div', 'mcp-server');
+      const title = el('div', 'kv');
+      const labels = { connected: 'conectado', disconnected: 'desconectado',
+        error: 'error', disabled: 'deshabilitado' };
+      title.append(el('span', null, 'servidor'),
+        el('b', null, String(server.name) + ' · ' + (labels[server.state] || server.state)));
+      item.appendChild(title);
+      if (server.error) item.appendChild(el('div', 'warn', String(server.error)));
+      if (server.state === 'connected') {
+        const tools = el('ul', 'note mcp-tools');
+        const items = Array.isArray(server.tools) ? server.tools : [];
+        if (!items.length) tools.appendChild(el('li', null, 'sin herramientas autorizadas'));
+        items.forEach(tool => {
+          const description = tool.description ? ' · ' + String(tool.description).slice(0, 180) : '';
+          tools.appendChild(el('li', null, String(tool.name) + description));
+        });
+        item.appendChild(tools);
+      }
+      box.appendChild(item);
+    });
+    if (data.error) box.appendChild(el('div', 'warn', String(data.error)));
+    $('#mcp-connect').disabled = !data.configured || Boolean(data.enabled);
+    $('#mcp-disconnect').disabled = !data.enabled;
+    $('#mcp-note').textContent = data.runtime_only
+      ? 'Cambio temporal hasta reiniciar. Para persistirlo, edita mcp.enabled en nexus/config.json.'
+      : 'Sólo servidores definidos en nexus/config.json; sin credenciales en la web.';
+  }
+
+  async function loadMcp(prompt = false) {
+    const box = $('#mcp-status');
+    if (prompt && !authRole && !token('nexusAdminToken')) {
+      const value = window.prompt('Token administrativo:') || '';
+      if (!value) return;
+      setToken('nexusAdminToken', value);
+    }
+    try {
+      const response = await adminFetch('/api/mcp');
+      if (!response.ok) {
+        box.textContent = '';
+        const message = response.status === 403
+          ? 'Acceso administrativo requerido para ver MCP.'
+          : await errorMessage(response);
+        box.appendChild(el('p', 'note', message));
+        return;
+      }
+      renderMcp(await response.json());
+    } catch (_) {
+      box.textContent = '';
+      box.appendChild(el('p', 'note', 'No se pudo consultar MCP.'));
+    }
+  }
+
   async function adminPost(path, payload) {
     let adminToken = token('nexusAdminToken');
     if (!adminToken && !authRole) {
@@ -466,7 +548,9 @@
       body: JSON.stringify(payload || {})
     });
     if (!response.ok) {
-      setToken('nexusAdminToken', '');
+      if (response.status === 401 || response.status === 403) {
+        setToken('nexusAdminToken', '');
+      }
       window.alert(await errorMessage(response));
       return false;
     }
@@ -531,7 +615,7 @@
     if (await adminPost('/api/train', { additional_steps: 300 })) setTimeout(status, 3000);
   });
   $('#b-cfg').addEventListener('click', async () => {
-    const response = await apiFetch('/api/config');
+    const response = await adminFetch('/api/config');
     if (!response.ok) { window.alert(await errorMessage(response)); return; }
     const text = await response.text();
     let pretty = text;
@@ -539,6 +623,17 @@
     const box = $('#ev');
     box.textContent = '';
     box.appendChild(el('pre', 'config', pretty));
+  });
+  $('#b-mcp').addEventListener('click', () => {
+    setPanel(true);
+    loadMcp(true);
+  });
+  $('#mcp-refresh').addEventListener('click', () => loadMcp(true));
+  $('#mcp-connect').addEventListener('click', async () => {
+    if (await adminPost('/api/mcp', { action: 'connect' })) await loadMcp();
+  });
+  $('#mcp-disconnect').addEventListener('click', async () => {
+    if (await adminPost('/api/mcp', { action: 'disconnect' })) await loadMcp();
   });
   $('#q').addEventListener('keydown', event => {
     if (event.key === 'Enter' && !event.shiftKey) {

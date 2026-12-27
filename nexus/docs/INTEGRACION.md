@@ -13,6 +13,8 @@ Con Sábado encendido (`bash nexus/scripts/serve_termux.sh`):
 curl -s http://127.0.0.1:8080/v1/models
 ```
 
+El identificador canónico es `sabado`; `nexus` se acepta como alias por compatibilidad.
+
 Preguntar (sin streaming: más fácil de integrar):
 
 ```bash
@@ -21,7 +23,12 @@ curl -s http://127.0.0.1:8080/v1/chat/completions \
   -d '{"model":"sabado","messages":[{"role":"user","content":"guion de 30 s sobre lluvia"}]}'
 ```
 
-Con streaming (`"stream": true`) la respuesta llega en SSE, igual que OpenAI.
+Con streaming (`"stream": true`) la respuesta llega en SSE, igual que OpenAI. Cuando
+el motor activo informa `local: true`, `/v1` y `/api/chat` usan una generación local
+directa: `start`, tokens limpios y `done` con `k: 1`, sin agente, votos ni verificador.
+
+Las pruebas de API de este repositorio usan motores simulados. No equivalen a ejecutar
+el modelo real en Termux/Android ni a validar KRONOS o servicios externos.
 
 Desde JavaScript de tu red social (WebView o app):
 
@@ -41,7 +48,7 @@ console.log(data.choices[0].message.content);
 Ejemplo listo en Python: `nexus/examples/cliente_sabado.py`.
 
 ```bash
-python3 nexus/examples/cliente_sabado.py "escribe un guion de 30 segundos"
+.venv/bin/python nexus/examples/cliente_sabado.py "escribe un guion de 30 segundos"
 ```
 
 Notas de seguridad:
@@ -56,7 +63,7 @@ Notas de seguridad:
 Sábado trae un servidor MCP por stdio que expone sus herramientas:
 
 ```bash
-python3 nexus/src/mcp_server.py --allow calc,now,search,memory
+.venv/bin/python nexus/src/mcp_server.py --allow calc,now,search,remember,recall
 ```
 
 Un cliente MCP (Claude Desktop, Cursor u otro agente) lo lanza por stdio y puede
@@ -87,3 +94,15 @@ hereda un entorno mínimo (sin claves) y únicamente expone las herramientas de
 Verificado aquí: el cliente y el servidor MCP (pruebas del repo). No verificado:
 la ruta concreta de `KRONOS_MCP`, porque vive en otro repositorio; pon la ruta real
 de su entrada en `args` y arranca con `"enabled": true`.
+
+Para administrarlo desde la web, abre el panel **MCP** (visible sólo para un
+administrador). **Conectar** y **Desconectar** actúan sobre los servidores ya
+definidos en `config.json`; la web no acepta comandos, argumentos ni variables de
+entorno. El panel muestra estado y herramientas autorizadas, sin exponer credenciales.
+El interruptor de la web es temporal y se pierde al reiniciar: para persistirlo,
+edita `mcp.enabled` en `config.json`. Con `servers: {}` el panel lo indica y no
+intenta conectar nada.
+
+Con un motor local, el chat conserva la generación directa cuando no hay
+herramientas MCP. Al conectar MCP con herramientas autorizadas, el chat usa el
+agente para que el modelo pueda solicitarlas; la memoria sigue aislada por solicitud.

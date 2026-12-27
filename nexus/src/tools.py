@@ -7,10 +7,11 @@ import json
 import math
 import os
 import re
-import sqlite3
 import sys
 import threading
 import time
+
+from store import connect_private_sqlite
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, "src"))
@@ -184,7 +185,7 @@ class Memory:
         self.identity = str(identity or "local")[:64]
         self.max_facts = max(1, int(max_facts or 1000))
         self.ttl_days = ttl_days
-        self.c = sqlite3.connect(path, check_same_thread=False)
+        self.c = connect_private_sqlite(path, check_same_thread=False)
         self.c.execute("PRAGMA foreign_keys=ON")
         self.lock = threading.RLock()
         self.c.executescript("""
@@ -216,13 +217,19 @@ class Memory:
     def prune(self):
         now = time.time()
         with self.lock:
-            self.c.execute("DELETE FROM facts WHERE expires_at IS NOT NULL AND expires_at <= ?", (now,))
-            # El límite es por identidad: no se descartan hechos de otros usuarios.
+            # La limpieza nunca debe borrar datos de otra identidad. Aunque el
+            # TTL sea global conceptualmente, cada conexión actúa sobre la suya.
+            self.c.execute(
+                "DELETE FROM facts WHERE identity=? AND expires_at IS NOT NULL AND expires_at <= ?",
+                (self.identity, now))
             self.c.execute(
                 "DELETE FROM facts WHERE identity=? AND id NOT IN "
                 "(SELECT id FROM facts WHERE identity=? ORDER BY id DESC LIMIT ?)",
                 (self.identity, self.identity, self.max_facts))
-            self.c.execute("DELETE FROM traces WHERE id NOT IN (SELECT id FROM traces ORDER BY id DESC LIMIT 2000)")
+            self.c.execute(
+                "DELETE FROM traces WHERE identity=? AND id NOT IN "
+                "(SELECT id FROM traces WHERE identity=? ORDER BY id DESC LIMIT 2000)",
+                (self.identity, self.identity))
             self.c.commit()
 
     def remember(self, k, v, _cfg=None):
@@ -316,7 +323,11 @@ def build_registry(cfg, index=None, memory=None, allow=None):
                    "desc": "Recupera hechos guardados por el usuario o el sistema."},
         "now": {"fn": lambda **kw: now(), "args": {}, "desc": "Fecha y hora actuales del sistema."},
     }
-    if allow:
+    if allow is not None:
+        # ``None`` significa "sin filtro" sólo para el registro interno. Una
+        # lista vacía es una lista blanca explícita y debe exponer cero herramientas.
+        if isinstance(allow, (str, bytes)) or not isinstance(allow, (list, tuple, set, frozenset)):
+            raise ValueError("la lista de herramientas debe ser una lista de nombres")
         unknown = sorted(set(allow) - set(reg))
         if unknown:
             raise ValueError(f"herramientas desconocidas en agent.tools: {unknown}")

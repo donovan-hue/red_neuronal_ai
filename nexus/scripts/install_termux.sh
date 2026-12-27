@@ -28,9 +28,9 @@ if [ ! -x "$PY" ]; then
   python3 -m venv --system-site-packages .venv || { echo "FALLA: no se pudo crear .venv"; exit 1; }
 fi
 
-echo "-- dependencias de Python (flask, httpx)"
+echo "-- dependencias de Python (NumPy, HTTPX y Flask; sin torch)"
 "$PY" -m pip install --quiet --upgrade pip >/dev/null 2>&1 || true
-if ! "$PY" -m pip install --quiet flask httpx; then
+if ! "$PY" -m pip install --quiet -r nexus/requirements-termux.txt; then
   echo "   aviso: pip falló; revisa la conexión"
 fi
 
@@ -49,7 +49,7 @@ else
 fi
 
 echo "-- modelo pequeño entrenado en el corpus"
-if bash ./run.sh mini-train --steps 240 2>/dev/null | tail -1; then
+if bash nexus/run.sh mini-train --steps 240 2>/dev/null | tail -1; then
   :
 else
   echo "   aviso: sin corpus todavía; sube documentos en la interfaz y repite"

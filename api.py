@@ -14,7 +14,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import numpy as np
 from flask import Flask, jsonify, request
 
-from model import RedNeuronal
+from model import RedNeuronal, split_train_validation
 
 app = Flask(__name__)
 app.config["MAX_CONTENT_LENGTH"] = 1_000_000
@@ -154,7 +154,11 @@ def entrenar():
     if isinstance(lr, bool) or not isinstance(lr, (int, float)) or not np.isfinite(lr) or not 0 < lr <= 1:
         return jsonify({'error': "'lr' debe estar entre 0 y 1"}), 400
     validation_data = None
+    split_info = None
     validation = data.get('validation')
+    validation_split = data.get('validation_split')
+    if validation is not None and validation_split is not None:
+        return jsonify({'error': 'No combines validation con validation_split'}), 400
     if validation is not None:
         if not isinstance(validation, dict):
             return jsonify({'error': 'validation debe ser un objeto con X e y'}), 400
@@ -166,6 +170,21 @@ def entrenar():
             validation_data = (val_X, val_y.reshape(-1, 1))
         except ValueError as exc:
             return jsonify({'error': str(exc)}), 400
+    elif validation_split is not None:
+        try:
+            (train_X, train_y), validation_data = split_train_validation(
+                X, y.reshape(-1, 1), validation_fraction=validation_split,
+                seed=data.get('seed', 42))
+        except ValueError as exc:
+            return jsonify({'error': str(exc)}), 400
+        X, y = train_X, train_y.reshape(-1)
+        split_info = {
+            'method': 'seeded-random',
+            'seed': data.get('seed', 42),
+            'validation_fraction': float(validation_split),
+            'train_samples': int(X.shape[0]),
+            'validation_samples': int(validation_data[0].shape[0]),
+        }
     patience = data.get('patience')
     if patience is not None and (isinstance(patience, bool) or not isinstance(patience, int)
                                  or not 1 <= patience <= epochs or validation_data is None):
@@ -186,8 +205,11 @@ def entrenar():
             candidate.guardar(str(MODEL_PATH))
             model = candidate
             MODEL_INFO.update(source="trained-in-process", trained=True, trained_at=time.time())
-        return jsonify({'mensaje': 'Entrenamiento exitoso', 'modelo': str(MODEL_PATH.name),
-                        'predicciones': predictions, 'metricas': metrics})
+        response = {'mensaje': 'Entrenamiento exitoso', 'modelo': str(MODEL_PATH.name),
+                    'predicciones': predictions, 'metricas': metrics}
+        if split_info is not None:
+            response['split'] = split_info
+        return jsonify(response)
     except ValueError as exc:
         return jsonify({'error': str(exc)}), 400
     except OSError:

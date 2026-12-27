@@ -6,6 +6,60 @@ from pathlib import Path
 import numpy as np
 
 
+def split_train_validation(X, y, validation_fraction=0.2, seed=42):
+    """Devuelve ``(train, validation)`` con índices disjuntos y semilla fija.
+
+    Cada parte es un par ``(X, y)``. Las filas con la misma ``X`` se mantienen
+    juntas para evitar fuga por duplicados; por eso, si hay duplicados, el tamaño
+    de validation puede diferir del porcentaje solicitado. Los arreglos de entrada
+    no se modifican.
+    """
+    X = np.asarray(X, dtype=np.float64)
+    y = np.asarray(y, dtype=np.float64)
+    if X.ndim != 2 or X.shape[0] == 0 or not np.isfinite(X).all():
+        raise ValueError("X debe ser una matriz no vacía con valores finitos")
+    if y.ndim not in (1, 2) or y.shape[0] != X.shape[0] or not np.isfinite(y).all():
+        raise ValueError("y debe tener una etiqueta por fila de X y valores finitos")
+    if isinstance(validation_fraction, bool) or not isinstance(
+            validation_fraction, (int, float, np.integer, np.floating)):
+        raise ValueError("validation_fraction debe ser un número entre 0 y 1")
+    fraction = float(validation_fraction)
+    if not np.isfinite(fraction) or not 0 < fraction < 1:
+        raise ValueError("validation_fraction debe estar entre 0 y 1, exclusive")
+    if isinstance(seed, bool) or not isinstance(seed, (int, np.integer)) or seed < 0:
+        raise ValueError("seed debe ser un entero no negativo")
+    n = X.shape[0]
+    if n < 2:
+        raise ValueError("se necesitan al menos 2 filas para crear train y validation")
+    validation_count = min(n - 1, max(1, int(np.floor(n * fraction))))
+    groups = {}
+    for index, row in enumerate(X):
+        groups.setdefault(tuple(row), []).append(index)
+    if len(groups) < 2:
+        raise ValueError("se necesitan al menos 2 valores distintos de X para dividir train y validation")
+    group_ids = list(groups)
+    permutation = np.random.default_rng(int(seed)).permutation(len(group_ids))
+    ordered = [group_ids[int(index)] for index in permutation]
+    # Reservar un grupo para train garantiza que nunca se asignen todos los
+    # duplicados a validation. Con filas únicas el resultado coincide con el
+    # muestreo por filas anterior.
+    eligible = ordered[:-1]
+    selected = []
+    selected_count = 0
+    for group_id in eligible:
+        size = len(groups[group_id])
+        if selected_count + size <= validation_count:
+            selected.append(group_id)
+            selected_count += size
+    if not selected:
+        selected = [min(eligible, key=lambda group_id: len(groups[group_id]))]
+    validation_groups = set(selected)
+    validation_indices = np.sort([index for group_id in selected for index in groups[group_id]])
+    train_indices = np.sort([index for group_id in group_ids if group_id not in validation_groups
+                             for index in groups[group_id]])
+    return (X[train_indices], y[train_indices]), (X[validation_indices], y[validation_indices])
+
+
 class RedNeuronal:
     def __init__(self, input_size, hidden_size, output_size, seed=42):
         rng = np.random.default_rng(seed)
