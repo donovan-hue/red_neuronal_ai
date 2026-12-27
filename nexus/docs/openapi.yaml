@@ -1,15 +1,18 @@
 openapi: 3.1.0
 info:
-  title: NEXUS local API
+  title: Sábado local API
   version: 1.1.0
   description: |
-    Servidor HTTP de NEXUS (agente local con herramientas, RAG híbrido, verificación
-    y enrutado de proveedores). Todas las rutas `/api/*` aceptan autenticación por
-    archivo de usuarios (`NEXUS_AUTH_FILE`) con `Authorization: Bearer <token>`.
+    Servidor HTTP de Sábado (agente local con herramientas, RAG híbrido, verificación
+    y enrutado de proveedores). Las rutas privadas `/api/*` y `/v1/*` aceptan
+    autenticación por archivo de usuarios (`NEXUS_AUTH_FILE`) con
+    `Authorization: Bearer <token>`; health, ready, metrics y OpenAPI son sondeos
+    públicos declarados explícitamente.
     Las rutas administrativas exigen además rol `admin` o el token
     `X-Nexus-Admin-Token` cuando se configura `NEXUS_ADMIN_TOKEN`.
-    El chat con un proveedor de pago (`engine.kind == "api"`) exige
-    `X-Nexus-Api-Token` = `NEXUS_API_TOKEN`.
+    Al exponer un proveedor de pago (`engine.kind == "api"` y `public`), el chat
+    exige `X-Nexus-Api-Token` = `NEXUS_API_TOKEN`. Un motor local con
+    `info().local == true` no exige ese token adicional.
   license:
     name: MIT
 servers:
@@ -46,20 +49,27 @@ paths:
                     items:
                       type: object
                       properties:
-                        id: { type: string, example: nexus }
+                        id: { type: string, example: sabado }
                         object: { type: string, example: model }
-                        owned_by: { type: string, example: nexus }
+                        owned_by: { type: string, example: sabado }
+                        aliases:
+                          type: array
+                          items: { type: string }
+                          example: [nexus]
         "401": { description: Token inválido }
   /v1/chat/completions:
     post:
       tags: [openai]
       summary: Conversación con formato compatible OpenAI
       description: |
-        Acepta `messages` con roles `system`, `user` y `assistant`. Con
-        `stream: true` responde `text/event-stream` con objetos
-        `chat.completion.chunk` y termina en `data: [DONE]`. Comparte el límite
-        temporal y los 4 turnos concurrentes de `/api/chat`.
-      security: [{ bearerAuth: [] }]
+        Acepta `messages` con roles `system`, `user` y `assistant`. El modelo
+        canónico es `sabado`; `nexus` se acepta como alias. Con `stream: true`
+        responde `text/event-stream` con objetos `chat.completion.chunk` y termina
+        en `data: [DONE]`. Comparte el límite temporal y los 4 turnos concurrentes
+        de `/api/chat`. Con un motor local (`info().local == true`) usa una generación
+        directa de una sola muestra (`k: 1`), sin agente, votos ni verificador; los
+        demás motores conservan sus rutas de agente o arnés.
+      security: [{ bearerAuth: [] }, { apiToken: [] }]
       requestBody:
         required: true
         content:
@@ -68,7 +78,7 @@ paths:
               type: object
               required: [messages]
               properties:
-                model: { type: string, maxLength: 64, example: nexus }
+                model: { type: string, maxLength: 64, example: sabado }
                 stream: { type: boolean, default: false }
                 messages:
                   type: array
@@ -164,8 +174,11 @@ paths:
       summary: Conversación con streaming SSE
       description: |
         Devuelve `text/event-stream` con eventos `start`, `tool`, `candidate`,
-        `meta`, `route`, `token`, `done` y `error`. Máximo 4 peticiones
-        concurrentes (503 + `Retry-After` si se supera).
+        `meta`, `route`, `token`, `done` y `error`. Con un motor local, `start`
+        precede a los tokens limpios y `done` informa `k: 1`, `votes: null` y
+        `verify_ok: null` (el camino directo no ejecuta el verificador).
+        Máximo 4 peticiones concurrentes (503 + `Retry-After` si se supera).
+      security: [{ bearerAuth: [] }, { apiToken: [] }]
       requestBody:
         required: true
         content:
@@ -242,13 +255,52 @@ paths:
       responses:
         "202": { description: Iniciada }
         "403": { description: Requiere administrador }
+  /api/mcp:
+    get:
+      tags: [administracion]
+      summary: Estado sanitizado de los servidores MCP configurados
+      description: |
+        Requiere administrador. No incluye comandos, argumentos, entorno ni
+        credenciales. Consultar este endpoint no inicia servidores.
+      security: [{ bearerAuth: [] }, { adminToken: [] }]
+      responses:
+        "200": { description: Estado, servidores y herramientas autorizadas }
+        "403": { description: Requiere administrador }
+        "503": { description: Estado MCP no disponible }
+    post:
+      tags: [administracion]
+      summary: Conecta o desconecta los servidores MCP ya configurados
+      description: |
+        El cambio es temporal para este proceso. No acepta comandos, argumentos,
+        entorno ni rutas; esos datos se editan en nexus/config.json.
+      security: [{ bearerAuth: [] }, { adminToken: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                enabled: { type: boolean }
+                action: { type: string, enum: [connect, disconnect, enable, disable] }
+      responses:
+        "200": { description: Cambio aplicado y estado sanitizado }
+        "400": { description: Petición inválida o ningún servidor configurado }
+        "403": { description: Requiere administrador }
+        "503": { description: No se pudo conectar o desconectar MCP }
   /api/config:
     get:
       tags: [administracion]
-      summary: Configuración validada (solo lectura)
+      summary: Configuración validada y sanitizada (solo lectura)
+      description: |
+        Requiere un usuario autenticado o el token administrativo configurado.
+        `env`, `command`, `cwd` y los argumentos sensibles de MCP se omiten o ocultan.
+      security: [{ bearerAuth: [] }, { adminToken: [] }]
       responses:
-        "200": { description: Configuración }
-        "403": { description: Requiere administrador }
+        "200": { description: Configuración sin secretos }
+        "401": { description: Usuario no autenticado }
+        "403": { description: Requiere administrador o configuración habilitada }
   /api/users:
     get:
       tags: [administracion]
@@ -422,3 +474,13 @@ components:
       type: http
       scheme: bearer
       description: Token de usuario emitido por `nexus/src/auth.py add`
+    adminToken:
+      type: apiKey
+      in: header
+      name: X-Nexus-Admin-Token
+      description: Token administrativo cuando se usa NEXUS_ADMIN_TOKEN
+    apiToken:
+      type: apiKey
+      in: header
+      name: X-Nexus-Api-Token
+      description: Token adicional para exponer proveedores de pago

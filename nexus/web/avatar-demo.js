@@ -131,7 +131,8 @@
           try { event = JSON.parse(raw.slice(5)); } catch (_) { continue; }
           if (event.type === 'start') {
             const engine = event.engine || {};
-            const label = engine.kind === 'local' ? 'local ' + (engine.params_M || '?') + 'M'
+            const label = engine.local
+              ? (engine.params_M ? 'local ' + engine.params_M + 'M' : 'local')
               : engine.kind === 'router' ? 'router' : (engine.provider || 'api');
             $('#metaText').textContent = label;
             $('#modeBadge').textContent = 'MOTOR: ' + label.toUpperCase();
@@ -146,9 +147,12 @@
             done = true;
             acc = event.answer || acc;
             body.textContent = acc;
-            const badge = el('div', 'note',
-              (event.verify_ok ? '✓ verificado' : '⚠ revisar') +
-              ' · votos ' + (event.votes ?? 1) + '/' + (event.k ?? 1));
+            const localDirect = event.verify_ok === null;
+            const verification = localDirect ? 'modelo local · sin verificador'
+              : event.verify_ok ? '✓ verificado' : '⚠ revisar';
+            const voteLabel = localDirect ? 'una muestra'
+              : 'votos ' + (event.votes ?? 1) + '/' + (event.k ?? 1);
+            const badge = el('div', 'note', verification + ' · ' + voteLabel);
             bubble.appendChild(badge);
             if (Array.isArray(event.sources) && event.sources.length) {
               const box = el('div', 'note');

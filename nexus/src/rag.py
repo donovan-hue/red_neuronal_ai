@@ -11,6 +11,7 @@ from __future__ import annotations
 import gzip
 import hashlib
 import json
+import logging
 import math
 import os
 import re
@@ -26,6 +27,8 @@ WORD = re.compile(r"[a-záéíóúüñ0-9']+", re.I)
 _CACHE = {}
 _CACHE_LOCK = threading.RLock()
 HASH_DIMS = 512
+LOG = logging.getLogger("nexus.rag")
+UPLOAD_SUFFIXES = (".txt", ".md", ".html", ".htm", ".jsonl", ".pdf")
 
 
 def tokenize(text):
@@ -74,7 +77,7 @@ def _source_paths(cfg):
     uploads = os.path.join(ROOT, "docs", "uploads")
     if os.path.isdir(uploads):
         paths.extend(os.path.join(uploads, name) for name in sorted(os.listdir(uploads))
-                     if name.lower().endswith((".txt", ".md", ".html", ".htm", ".jsonl")))
+                     if name.lower().endswith(UPLOAD_SUFFIXES))
     return paths
 
 
@@ -154,16 +157,19 @@ def _docs_from_uploads(cfg):
     chunk = int(cfg["rag"]["chunk_chars"])
     for name in sorted(os.listdir(folder)):
         path = os.path.join(folder, name)
-        if not os.path.isfile(path):
+        if not os.path.isfile(path) or not name.lower().endswith(UPLOAD_SUFFIXES):
             continue
         lower = name.lower()
         try:
-            with open(path, encoding="utf-8", errors="replace") as stream:
-                raw = stream.read()
-        except OSError:
+            # La extracción debe ser la misma que la validada al subir el
+            # archivo. En particular, un PDF nunca se indexa como bytes/texto
+            # crudo; pypdf es opcional y se importa sólo cuando se necesita.
+            from ingest import extract_text
+            with open(path, "rb") as stream:
+                raw = extract_text(name, stream.read())
+        except (OSError, ValueError, ImportError) as exc:
+            LOG.warning("upload_skipped name=%s reason=%s", name, type(exc).__name__)
             continue
-        if lower.endswith((".html", ".htm")):
-            raw = html_to_text(raw)
         if lower.endswith(".jsonl"):
             for line_no, line in enumerate(raw.splitlines(), 1):
                 if not line.strip():
@@ -307,7 +313,12 @@ class Index:
         self.path = os.path.join(ROOT, cfg["rag"]["index"])
         self.mode = cfg["rag"].get("mode", "hybrid")
         self.fingerprint = _source_fingerprint(cfg)
-        os.makedirs(os.path.dirname(self.path), exist_ok=True)
+        try:
+            os.makedirs(os.path.dirname(self.path), exist_ok=True)
+        except OSError:
+            # El índice en memoria sigue siendo útil aunque no exista cache
+            # persistente en esa ubicación (por ejemplo, un volumen read-only).
+            LOG.warning("rag_index_directory_unavailable")
         if not rebuild:
             try:
                 with gzip.open(self.path, "rt", encoding="utf-8") as f:
@@ -324,16 +335,34 @@ class Index:
         self.save()
 
     def save(self):
+        """Guarda la cache atómicamente; devuelve ``False`` si no es escribible.
+
+        La indexación en memoria no debe tumbar el servidor por un volumen con
+        permisos incorrectos. El error queda registrado y se puede reintentar al
+        reconstruir el índice.
+        """
         payload = {"fingerprint": self.fingerprint, "index": self.bm.to_payload()}
-        fd, tmp = tempfile.mkstemp(prefix="rag-", suffix=".tmp", dir=os.path.dirname(self.path))
+        tmp = None
         try:
+            fd, tmp = tempfile.mkstemp(prefix="rag-", suffix=".tmp", dir=os.path.dirname(self.path))
             with os.fdopen(fd, "wb") as raw:
                 with gzip.GzipFile(fileobj=raw, mode="wb", mtime=0) as gz:
                     gz.write(json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode())
+                raw.flush()
+                os.fsync(raw.fileno())
+            os.chmod(tmp, 0o600)
             os.replace(tmp, self.path)
+            tmp = None
+            return True
+        except OSError:
+            LOG.warning("rag_index_save_failed")
+            return False
         finally:
-            if os.path.exists(tmp):
-                os.unlink(tmp)
+            if tmp is not None:
+                try:
+                    os.unlink(tmp)
+                except OSError:
+                    pass
 
     def search(self, query, k=None):
         return self.bm.search(query, k if k is not None else self.cfg["rag"]["top_k"], self.mode)

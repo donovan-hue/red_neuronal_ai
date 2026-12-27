@@ -7,6 +7,9 @@ incluyen con `--with-models` porque el release ya los publica.
 
 Uso:
     python3 nexus/scripts/backup.py [--out DIR] [--keep N] [--dry-run] [--with-models]
+
+Las rutas de estado configuradas por entorno deben quedar dentro de ``--root``.
+Si una está fuera, el comando aborta en vez de generar una copia incompleta.
 """
 from __future__ import annotations
 
@@ -24,15 +27,77 @@ DEFAULT_INCLUDE = [
     "nexus/config.json",
     "nexus/docs/uploads",
     "nexus/models/manifest.json",
+    "nexus/models/memory.sqlite",
+    "nexus/models/tokens/manifest.json",
+    "nexus/data/tokens/manifest.json",
+    "nexus/runs/audit.jsonl",
+    "nexus/runs/tasks.json",
+    "nexus/runs/eval_report.json",
     ".nexus_memory.sqlite",
     ".nexus_conversations.sqlite",
     ".nexus_audit.log",
 ]
 MODEL_SUFFIXES = {".pt", ".bin", ".safetensors", ".npz"}
-EXCLUDE_PARTS = {"__pycache__", ".venv", ".git", "backups", ".ruff_cache", "runs"}
+# ``runs`` contiene estado que sí debe respaldarse (audit/tasks); no se excluye
+# globalmente. Las rutas incluidas arriba son una lista explícita y acotada.
+EXCLUDE_PARTS = {"__pycache__", ".venv", ".git", "backups", ".ruff_cache"}
+
+
+class BackupError(ValueError):
+    pass
+
+
+# La ruta relativa de memoria se resuelve desde nexus/; las demás dependen
+# del directorio de trabajo y se resuelven desde la raíz de backup.
+STATE_ENV_VARS = {
+    "NEXUS_MEMORY_DB": "nexus",
+    "NEXUS_CONVERSATION_DB": ".",
+    "NEXUS_RATE_DB": ".",
+    "NEXUS_AUTH_FILE": ".",
+}
+
+
+def _configured_state_paths(root: Path):
+    """Incluye el estado activo configurado sin omitirlo en silencio."""
+    candidates = []
+    config_path = root / "nexus" / "config.json"
+    try:
+        config = json.loads(config_path.read_text(encoding="utf-8"))
+        agent = config.get("agent") if isinstance(config, dict) else {}
+        memory = agent.get("memory_db") if isinstance(agent, dict) else None
+    except (OSError, ValueError, TypeError):
+        memory = None
+    if isinstance(memory, str) and memory and memory != ":memory:":
+        candidates.append((root / "nexus" / memory, "agent.memory_db"))
+    for variable, base in STATE_ENV_VARS.items():
+        raw = os.environ.get(variable, "").strip()
+        if not raw or raw == ":memory:":
+            continue
+        path = Path(raw).expanduser()
+        if not path.is_absolute():
+            path = root / base / path
+        candidates.append((path, variable))
+    for path, label in candidates:
+        try:
+            path = path.resolve()
+        except OSError as exc:
+            raise BackupError(f"no se pudo resolver {label}: {path}") from exc
+        if not path.exists():
+            continue
+        if not path.is_file():
+            raise BackupError(f"{label} no es un archivo: {path}")
+        try:
+            path.relative_to(root)
+        except ValueError as exc:
+            raise BackupError(
+                f"{label} está fuera de --root ({path}); coloca el estado dentro "
+                "de la raíz o usa una raíz común"
+            ) from exc
+        yield path
 
 
 def collect(root: Path, with_models: bool) -> list[Path]:
+    root = root.resolve()
     files: list[Path] = []
     for entry in DEFAULT_INCLUDE:
         target = root / entry
@@ -40,6 +105,7 @@ def collect(root: Path, with_models: bool) -> list[Path]:
             files.append(target)
         elif target.is_dir():
             files.extend(sorted(p for p in target.rglob("*") if p.is_file()))
+    files.extend(_configured_state_paths(root))
     if with_models:
         for base in (root / "nexus" / "models", root / "nexus" / "data"):
             if base.is_dir():
@@ -73,7 +139,11 @@ def main(argv=None) -> int:
 
     root = Path(args.root).resolve()
     out_dir = Path(args.out).resolve() if args.out else root / "backups"
-    files = collect(root, args.with_models)
+    try:
+        files = collect(root, args.with_models)
+    except BackupError as exc:
+        print(f"[backup] {exc}", file=sys.stderr)
+        return 1
     if not files:
         print("[backup] no hay nada que respaldar", file=sys.stderr)
         return 1
@@ -90,6 +160,9 @@ def main(argv=None) -> int:
     archive = out_dir / f"nexus-backup-{stamp}.tar.gz"
     metadata = {"created": stamp, "files": [str(p.relative_to(root)) for p in files],
                 "bytes": total, "root": str(root)}
+    # La copia puede contener memoria, tokens y documentos privados.
+    archive.touch(mode=0o600, exist_ok=True)
+    os.chmod(archive, 0o600)
     with tarfile.open(archive, "w:gz") as tar:
         for path in files:
             tar.add(path, arcname=str(path.relative_to(root)), recursive=False)

@@ -17,7 +17,13 @@ case "${1:-}" in setup|data|train|serve|mcp|mini-train|eval|ask|all|test|lint|be
   echo "     ./run.sh {test|lint|bench|loadtest|backup|restore|help}"
   exit 2;; esac
 mkdir -p runs models data/tokens
-VENV="$PWD/.venv"
+REPO_ROOT="$(cd "$PWD/.." && pwd)"
+if [[ -x "$REPO_ROOT/.venv/bin/python" || ! -x "$PWD/.venv/bin/python" ]]; then
+  VENV="$REPO_ROOT/.venv"
+else
+  # Compatibilidad con instalaciones que ya tenían el entorno dentro de nexus/.
+  VENV="$PWD/.venv"
+fi
 if [[ ! -x "$VENV/bin/python" ]]; then
   echo "[deps] creando entorno virtual local en $VENV"
   python3 -m venv "$VENV"
@@ -40,6 +46,12 @@ need_base_deps() {
   "$PYTHON" -c "import numpy, httpx, flask" 2>/dev/null || {
     echo "[deps] instalando numpy, httpx y flask en .venv…"
     "$PYTHON" -m pip install -q 'numpy==2.2.6' 'httpx==0.29.0' 'Flask==3.1.3'
+  }
+}
+need_mcp_deps() {
+  "$PYTHON" -c "import numpy" 2>/dev/null || {
+    echo "[deps] instalando NumPy para las herramientas MCP…"
+    "$PYTHON" -m pip install -q 'numpy==2.2.6'
   }
 }
 need_all() { need_torch; need_python_deps; }
@@ -93,12 +105,14 @@ case "${1:-help}" in
     "$PYTHON" -u scripts/mini_train.py "$@"
     ;;
   mcp)
-    need_all
+    # MCP stdio no necesita torch, tokenizers ni Flask; sólo NumPy si se usa RAG.
+    need_mcp_deps
     shift
     "$PYTHON" -u src/mcp_server.py "$@"
     ;;
   serve)
-    need_all
+    # El servidor y el arnés no necesitan torch ni tokenizers en Termux.
+    need_base_deps
     "$PYTHON" -u src/server.py
     ;;
   eval)

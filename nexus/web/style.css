@@ -359,6 +359,10 @@ th:first-child, td:first-child { text-align: left; color: var(--dim); font-weigh
 .steps li { margin: 0 0 7px; }
 .steps b { color: var(--soft); }
 
+.mcp-actions { display: flex; flex-wrap: wrap; gap: 7px; margin: 12px 0; }
+.mcp-server { margin-top: 10px; padding-top: 4px; border-top: 1px dashed var(--line); }
+.mcp-tools { margin: 7px 0 0; padding-left: 18px; overflow-wrap: anywhere; }
+
 .warn {
   background: rgba(251, 191, 36, 0.08);
   border: 1px solid rgba(251, 191, 36, 0.3);

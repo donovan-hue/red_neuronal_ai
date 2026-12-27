@@ -11,7 +11,6 @@ permissions:
 jobs:
   modelo:
     runs-on: ubuntu-latest
-    continue-on-error: true
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-python@v5
@@ -21,4 +20,4 @@ jobs:
       - name: Tokenizer y modelo
         run: python -m unittest tests.test_limits_tokens tests.test_synth_corpus -v
       - name: Banco del motor
-        run: python nexus/scripts/bench.py --json
+        run: python nexus/scripts/bench.py --json --require-model

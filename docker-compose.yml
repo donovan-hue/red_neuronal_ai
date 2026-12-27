@@ -13,6 +13,7 @@ services:
       NEXUS_ALLOW_PUBLIC: "1"
       NEXUS_MEMORY_DB: "/app/state/memory.sqlite"
       NEXUS_CONVERSATION_DB: "/app/state/conversations.sqlite"
+      NEXUS_RAG_INDEX: "/app/state/rag_index.json.gz"
     volumes:
       - nexus-state:/app/state
       - nexus-docs:/app/nexus/docs/uploads

@@ -6,6 +6,7 @@ valores invalidos a mitad de una conversacion o de un entrenamiento.
 from __future__ import annotations
 
 import json
+import math
 import os
 import re
 from pathlib import Path
@@ -167,6 +168,12 @@ def validate(cfg, *, env=None):
         for name, spec in servers.items():
             if not isinstance(spec, dict) or not isinstance(spec.get("command"), str) or not spec["command"]:
                 raise ConfigError(f"mcp.servers.{name}.command es obligatorio")
+            if not isinstance(spec.get("enabled", True), bool):
+                raise ConfigError(f"mcp.servers.{name}.enabled debe ser booleano")
+            timeout = spec.get("timeout", 20)
+            if (isinstance(timeout, bool) or not isinstance(timeout, (int, float))
+                    or not math.isfinite(timeout) or timeout <= 0):
+                raise ConfigError(f"mcp.servers.{name}.timeout debe ser positivo")
             args = spec.get("args", [])
             if not isinstance(args, list) or not all(isinstance(item, str) for item in args):
                 raise ConfigError(f"mcp.servers.{name}.args debe ser una lista de textos")
@@ -208,6 +215,8 @@ def load(path):
     # Anulaciones de despliegue: permiten montar el estado fuera del árbol de código.
     if os.environ.get("NEXUS_MEMORY_DB"):
         cfg["agent"]["memory_db"] = os.environ["NEXUS_MEMORY_DB"]
+    if os.environ.get("NEXUS_RAG_INDEX"):
+        cfg["rag"]["index"] = os.environ["NEXUS_RAG_INDEX"]
     if os.environ.get("NEXUS_HOST"):
         cfg["server"]["host"] = os.environ["NEXUS_HOST"]
     if os.environ.get("PORT", "").isdigit():

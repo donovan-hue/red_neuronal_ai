@@ -55,13 +55,15 @@ class IntegrationAssetsTests(unittest.TestCase):
         path = ROOT / "nexus" / "examples" / "cliente_sabado.py"
         self.assertTrue(path.is_file())
         text = path.read_text(encoding="utf-8")
-        for marker in ("/v1/chat/completions", "stream", "X-Nexus-Api-Token", "[DONE]"):
+        for marker in ("/v1/chat/completions", "stream", "X-Nexus-Api-Token", "[DONE]",
+                       'model="sabado"'):
             self.assertIn(marker, text)
 
     def test_integration_docs_cover_the_three_paths(self):
         text = (ROOT / "nexus" / "docs" / "INTEGRACION.md").read_text(encoding="utf-8")
         for marker in ("/v1/chat/completions", "mcp_server.py", "allow_tools",
-                       "NEXUS_API_TOKEN", "KRONOS_MCP", "No verificado"):
+                       "NEXUS_API_TOKEN", "KRONOS_MCP", "No verificado", "alias",
+                       "motores simulados"):
             self.assertIn(marker, text)
 
 class CiDockerTests(unittest.TestCase):
@@ -96,6 +98,20 @@ class InstallScriptsTests(unittest.TestCase):
                        "unittest discover", "mini-train"):
             with self.subTest(marker=marker):
                 self.assertIn(marker, text)
+
+    def test_termux_server_uses_the_lightweight_root_venv(self):
+        requirements = (ROOT / "nexus" / "requirements-termux.txt").read_text(encoding="utf-8")
+        self.assertIn("Flask==", requirements)
+        install = (ROOT / "nexus" / "scripts" / "install_termux.sh").read_text(encoding="utf-8")
+        self.assertIn("pip install --quiet -r nexus/requirements-termux.txt", install)
+        run = (ROOT / "nexus" / "run.sh").read_text(encoding="utf-8")
+        self.assertIn('VENV="$REPO_ROOT/.venv"', run)
+        serve = run.split("  serve)\n", 1)[1].split("  eval)\n", 1)[0]
+        self.assertIn("need_base_deps", serve)
+        self.assertNotIn("need_all", serve)
+        result = subprocess.run(["bash", "-n", str(ROOT / "nexus" / "run.sh")],
+                                capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
 
     def test_serve_script_stops_previous_and_waits_for_health(self):
         text = (ROOT / "nexus" / "scripts" / "serve_termux.sh").read_text(encoding="utf-8")

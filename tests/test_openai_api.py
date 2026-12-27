@@ -34,6 +34,38 @@ class FakeAgent:
                 "verify_ok": True, "verify_note": ""}
 
 
+class McpAgent(FakeAgent):
+    def __init__(self):
+        self.registry = {"mcp_test_echo": {}}
+        self.calls = []
+
+    def solve(self, *args, **kwargs):
+        self.calls.append((args, kwargs))
+        return super().solve(*args, **kwargs)
+
+
+class LocalEngine(FakeEngine):
+    """Motor local simulado; no representa un modelo real de Termux."""
+
+    kind = "api"
+
+    def __init__(self):
+        self.calls = []
+        self.last_usage = {"in": 3, "out": 4}
+
+    def info(self):
+        return {"kind": "api", "provider": "local_llm", "local": True}
+
+    def complete(self, prompt, **kwargs):
+        self.calls.append(("complete", prompt, kwargs))
+        return "Respuesta final: Hola mundo"
+
+    def stream(self, prompt, **kwargs):
+        self.calls.append(("stream", prompt, kwargs))
+        for piece in ('Accion: {"tool": "calc"}\n', "Respuesta final: ", "Hola", " mundo"):
+            yield piece
+
+
 class OpenAICompatTests(unittest.TestCase):
     def setUp(self):
         with server._RATE_LOCK:
@@ -74,7 +106,9 @@ class OpenAICompatTests(unittest.TestCase):
         self.assertEqual(status, 200)
         payload = json.loads(body)
         self.assertEqual(payload["object"], "list")
-        self.assertEqual(payload["data"][0]["id"], "nexus")
+        self.assertEqual(payload["data"][0]["id"], "sabado")
+        self.assertEqual(payload["data"][0]["owned_by"], "sabado")
+        self.assertEqual(payload["data"][0]["aliases"], ["nexus"])
 
     def test_completion_returns_openai_shape(self):
         boot_patch, agent_patch = self.with_agent()
@@ -86,6 +120,7 @@ class OpenAICompatTests(unittest.TestCase):
         self.assertIn("application/json", headers["Content-Type"])
         payload = json.loads(body)
         self.assertEqual(payload["object"], "chat.completion")
+        self.assertEqual(payload["model"], "sabado")
         self.assertEqual(payload["choices"][0]["message"], {"role": "assistant", "content": "Hola mundo"})
         self.assertEqual(payload["choices"][0]["finish_reason"], "stop")
         self.assertGreaterEqual(payload["usage"]["total_tokens"], 2)
@@ -108,6 +143,80 @@ class OpenAICompatTests(unittest.TestCase):
         text = "".join(chunk["choices"][0]["delta"].get("content", "") for chunk in chunks)
         self.assertEqual(text, "Hola mundo")
         self.assertEqual(chunks[-1]["choices"][0]["finish_reason"], "stop")
+
+    def test_local_stream_uses_direct_engine_without_agent(self):
+        engine = LocalEngine()
+        server._STATE["engine"] = engine
+        with patch.object(server, "boot", return_value=FakeAgent()), \
+             patch.object(server, "_isolated_agent",
+                          side_effect=AssertionError("el agente no debe clonarse")):
+            status, _, body = self.request(
+                "POST", "/v1/chat/completions",
+                {"model": "nexus", "stream": True,
+                 "messages": [{"role": "user", "content": "hola"}]})
+        self.assertEqual(status, 200)
+        self.assertEqual(engine.calls[0][0], "stream")
+        self.assertNotIn("Accion", body.decode())
+        lines = [line[6:] for line in body.decode().splitlines()
+                 if line.startswith("data: ")]
+        self.assertEqual(lines[-1], "[DONE]")
+        chunks = [json.loads(line) for line in lines[:-1]]
+        text = "".join(chunk["choices"][0]["delta"].get("content", "")
+                       for chunk in chunks)
+        self.assertEqual(text, "Hola mundo")
+        self.assertTrue(all(chunk["model"] == "sabado" for chunk in chunks))
+
+    def test_local_non_stream_uses_complete(self):
+        engine = LocalEngine()
+        server._STATE["engine"] = engine
+        with patch.object(server, "boot", return_value=FakeAgent()), \
+             patch.object(server, "_isolated_agent",
+                          side_effect=AssertionError("el agente no debe clonarse")):
+            status, _, body = self.request(
+                "POST", "/v1/chat/completions",
+                {"messages": [{"role": "user", "content": "hola"}]})
+        self.assertEqual(status, 200)
+        self.assertEqual(engine.calls[0][0], "complete")
+        self.assertEqual(json.loads(body)["choices"][0]["message"]["content"], "Hola mundo")
+
+    def test_api_chat_local_emits_start_tokens_and_done_with_one_sample(self):
+        engine = LocalEngine()
+        server._STATE["engine"] = engine
+        with patch.object(server, "boot", return_value=FakeAgent()), \
+             patch.object(server, "_isolated_agent",
+                          side_effect=AssertionError("el agente no debe clonarse")):
+            status, _, body = self.request("POST", "/api/chat", {"message": "hola"})
+        self.assertEqual(status, 200)
+        events = [json.loads(line[6:]) for line in body.decode().splitlines()
+                  if line.startswith("data: ")]
+        self.assertEqual(events[0]["type"], "start")
+        self.assertTrue(events[0]["engine"]["local"])
+        self.assertIn("token", [event["type"] for event in events])
+        self.assertEqual(events[-1]["type"], "done")
+        self.assertEqual(events[-1]["answer"], "Hola mundo")
+        self.assertEqual(events[-1]["k"], 1)
+        self.assertIsNone(events[-1]["votes"])
+        self.assertIsNone(events[-1]["verify_ok"])
+
+    def test_local_chat_uses_agent_only_when_mcp_tools_are_connected(self):
+        engine = LocalEngine()
+        agent = McpAgent()
+        server._STATE["engine"] = engine
+        with patch.object(server, "boot", return_value=agent), \
+             patch.object(server, "_isolated_agent", return_value=(agent, None)):
+            status, _, body = self.request(
+                "POST", "/v1/chat/completions",
+                {"messages": [{"role": "user", "content": "hola"}]})
+            self.assertEqual(status, 200)
+            self.assertEqual(json.loads(body)["choices"][0]["message"]["content"], "Hola mundo")
+            self.assertEqual(len(agent.calls), 1)
+            self.assertEqual(engine.calls, [])
+
+            status, _, body = self.request("POST", "/api/chat", {"message": "hola"})
+            self.assertEqual(status, 200)
+            self.assertIn('"type": "done"', body.decode())
+            self.assertEqual(len(agent.calls), 2)
+            self.assertEqual(engine.calls, [])
 
     def test_invalid_bodies_are_rejected(self):
         cases = [

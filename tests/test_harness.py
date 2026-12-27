@@ -4,6 +4,7 @@ import sys
 import threading
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "nexus" / "src"))
@@ -57,6 +58,9 @@ class ServerHarnessFallbackTests(unittest.TestCase):
         self.saved = dict(server._STATE)
         server._STATE.update(engine=None, agent=None, index=FakeIndex(),
                              err="sin torch en este dispositivo")
+        # Este caso debe aislar el arnés, no detectar un motor real del teléfono.
+        self.boot_patch = patch.object(server, "boot", return_value=None)
+        self.boot_patch.start()
         self.httpd = server.ThreadingHTTPServer(("127.0.0.1", 0), server.Handler)
         self.httpd.daemon_threads = True
         self.thread = threading.Thread(target=self.httpd.serve_forever, daemon=True)
@@ -66,6 +70,7 @@ class ServerHarnessFallbackTests(unittest.TestCase):
         self.httpd.shutdown()
         self.httpd.server_close()
         self.thread.join()
+        self.boot_patch.stop()
         server._STATE.update(self.saved)
 
     def request(self, method, path, body=None):
@@ -110,6 +115,20 @@ class ServerHarnessFallbackTests(unittest.TestCase):
         payload = json.loads(body)
         self.assertEqual(payload["choices"][0]["message"]["content"], "42")
         self.assertEqual(payload["nexus"]["engine"], "harness")
+
+    def test_openai_endpoint_streams_harness(self):
+        status, headers, body = self.request(
+            "POST", "/v1/chat/completions",
+            {"stream": True, "messages": [{"role": "user", "content": "calcula 6*7"}]})
+        self.assertEqual(status, 200)
+        self.assertIn("text/event-stream", headers["Content-Type"])
+        lines = [line[6:] for line in body.decode().splitlines()
+                 if line.startswith("data: ")]
+        self.assertEqual(lines[-1], "[DONE]")
+        chunks = [json.loads(line) for line in lines[:-1]]
+        text = "".join(chunk["choices"][0]["delta"].get("content", "")
+                       for chunk in chunks)
+        self.assertEqual(text, "42")
 
     def test_status_reports_harness_when_engine_missing(self):
         status, _, body = self.request("GET", "/api/status")

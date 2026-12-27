@@ -23,6 +23,7 @@ class ConversationStoreTests(unittest.TestCase):
                 self.assertEqual(len(db.messages("ana", "c1")), 2)
                 markdown = db.export_markdown("ana", "c1")
                 self.assertIn("**Usuario**", markdown)
+                self.assertIn("**Sábado**", markdown)
                 self.assertIn("buenas", markdown)
                 self.assertNotIn("privado", markdown)
                 self.assertEqual(db.delete("ana", "c1"), 2)

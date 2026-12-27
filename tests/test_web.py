@@ -134,6 +134,11 @@ class WebContractTests(unittest.TestCase):
         self.assertIn('aria-label="Conversación con Sábado"', html)
         app = (WEB / "app.js").read_text(encoding="utf-8")
         self.assertIn("Soy Sábado.", app)
+        avatar = (WEB / "avatar-demo.html").read_text(encoding="utf-8")
+        self.assertIn("<h2>SÁBADO</h2>", avatar)
+        self.assertIn('aria-label="Conversación con Sábado"', avatar)
+        self.assertNotIn(">NEXUS<", avatar)
+        self.assertIn("Sábado, avatar sintético", (WEB / "nexus-avatar.svg").read_text(encoding="utf-8"))
         # Los identificadores técnicos no cambian: despliegue y Termux intactos.
         self.assertIn("X-Nexus-Api-Token", app)
         self.assertIn("NEXUS_API_TOKEN", app)
@@ -203,6 +208,8 @@ class WebContractTests(unittest.TestCase):
         self.assertEqual(missing, [])
         self.assertIn("openapi: 3.1.0", spec)
         self.assertIn("bearerAuth", spec)
+        self.assertIn("example: sabado", spec)
+        self.assertIn("aliases:", spec)
 
 
 if __name__ == "__main__":

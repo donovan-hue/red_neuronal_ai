@@ -18,9 +18,8 @@ htmlcov/
 .nexus_audit.log.*
 nexus/runs/
 nexus/docs/uploads/
-nexus/models/*.pt
-nexus/models/*.safetensors
-nexus/models/memory.sqlite
+nexus/models/
+*.gguf
 checklist_local/progress.json
 
 # Copias de seguridad y datos descargados
@@ -30,6 +29,3 @@ backups/
 data/
 nexus/data/
 !data/.gitkeep
-# Modelo pequeño entrenado en el dispositivo
-nexus/models/mini.npz
-nexus/models/mini.json

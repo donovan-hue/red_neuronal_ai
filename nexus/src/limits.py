@@ -3,9 +3,15 @@ import json
 import sqlite3
 import time
 
+from store import connect_private_sqlite
+
 
 class LimitStoreError(Exception):
     pass
+
+
+def _connect(db_path):
+    return connect_private_sqlite(db_path, timeout=2, isolation_level=None)
 
 
 def allow_request(db_path, identity, limit, *, now=None):
@@ -18,7 +24,7 @@ def allow_request(db_path, identity, limit, *, now=None):
     key = json.dumps(identity, ensure_ascii=True, separators=(',', ':'))
     connection = None
     try:
-        connection = sqlite3.connect(db_path, timeout=2, isolation_level=None)
+        connection = _connect(db_path)
         connection.execute('PRAGMA busy_timeout=2000')
         connection.execute('BEGIN IMMEDIATE')
         connection.execute('CREATE TABLE IF NOT EXISTS requests (identity TEXT NOT NULL, stamp REAL NOT NULL)')
@@ -50,7 +56,7 @@ def reserve_daily_call(db_path, limit, *, now=None):
     day = datetime.datetime.fromtimestamp(timestamp, datetime.timezone.utc).date().isoformat()
     connection = None
     try:
-        connection = sqlite3.connect(db_path, timeout=2, isolation_level=None)
+        connection = _connect(db_path)
         connection.execute('PRAGMA busy_timeout=2000')
         connection.execute('BEGIN IMMEDIATE')
         connection.execute('CREATE TABLE IF NOT EXISTS provider_calls (day TEXT PRIMARY KEY, count INTEGER NOT NULL)')
@@ -90,7 +96,7 @@ def reserve_daily_tokens(db_path, limit, tokens, *, now=None):
     day = datetime.datetime.fromtimestamp(timestamp, datetime.timezone.utc).date().isoformat()
     connection = None
     try:
-        connection = sqlite3.connect(db_path, timeout=2, isolation_level=None)
+        connection = _connect(db_path)
         connection.execute('PRAGMA busy_timeout=2000')
         connection.execute('BEGIN IMMEDIATE')
         connection.execute('CREATE TABLE IF NOT EXISTS provider_tokens '

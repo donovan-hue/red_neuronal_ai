@@ -17,6 +17,7 @@ import os
 import signal
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 import uuid
@@ -30,12 +31,16 @@ import limits
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
-from store import AuditLog, ConversationStore, Metrics  # noqa: E402
+from store import AuditLog, ConversationStore, Metrics, open_private_append  # noqa: E402
 
 WEB = (ROOT / "web").resolve()
 CFG_PATH = ROOT / "config.json"
 MAX_BODY = 1_000_000
 _STATE = {"cfg": None, "engine": None, "agent": None, "index": None, "err": None}
+# El gestor MCP es compartido por el agente principal y por los clones de petición.
+# ``override`` es temporal: no reescribe config.json ni activa MCP al consultar.
+_MCP = {"manager": None, "override": None}
+_MCP_LOCK = threading.RLock()
 _BOOT_LOCK = threading.RLock()
 _TASK_LOCK = threading.Lock()
 _TASKS = {"eval": False, "train": False}
@@ -53,6 +58,9 @@ AUDIT = AuditLog(ROOT / "runs" / "audit.jsonl")
 _CONVERSATIONS = {"store": None}
 _LOG_CACHE = {"stamp": None, "records": []}
 _TASK_LOADED = {"done": False}
+# Son endpoints de sondeo/documentación declarados públicos en OpenAPI. No
+# contienen conversaciones, claves ni configuración sensible.
+_PUBLIC_API_PATHS = {"/api/health", "/api/ready", "/api/metrics", "/api/openapi.yaml"}
 
 
 def _reply_error(handler, code, message, extra=None, error_code=None):
@@ -102,13 +110,17 @@ def _openai_request(req):
         raise ValueError("falta un mensaje final del usuario")
     if system:
         pending_user = "Instrucciones del sistema: " + " ".join(system) + "\n\n" + pending_user
-    model = req.get("model") or "nexus"
+    model = req.get("model") or "sabado"
     if not isinstance(model, str) or not model.strip() or len(model) > 64:
         raise ValueError("'model' debe ser texto de hasta 64 caracteres")
+    model = model.strip()
+    # ``nexus`` sigue aceptado por compatibilidad, pero el nombre canónico es Sábado.
+    if model == "nexus":
+        model = "sabado"
     stream = req.get("stream", False)
     if not isinstance(stream, bool):
         raise ValueError("'stream' debe ser booleano")
-    return pending_user[:8000], history[-12:], model.strip(), stream
+    return pending_user[:8000], history[-12:], model, stream
 
 
 def _safe_error(exc):
@@ -127,6 +139,62 @@ def _safe_error(exc):
     if isinstance(exc, engine_module.ProviderError):
         return "el proveedor no respondió; revisa la clave o usa el modelo local"
     return f"{type(exc).__name__}: error interno; revisa el log local"
+
+
+def _engine_metadata(eng):
+    if eng is None:
+        return {}
+    try:
+        info = eng.info() if callable(getattr(eng, "info", None)) else {}
+        return info if isinstance(info, dict) else {}
+    except Exception:
+        return {}
+
+
+def _engine_info():
+    """Devuelve metadatos seguros del motor activo, sin construir otro agente."""
+    return _engine_metadata(_STATE.get("engine"))
+
+
+def _local_engine_active():
+    """Identifica un motor local, incluidos los routers completamente locales."""
+    return bool(_engine_info().get("local"))
+
+
+def _agent_has_mcp_tools(agent):
+    """Indica si el agente tiene herramientas MCP que el modelo puede usar."""
+    registry = getattr(agent, "registry", None)
+    return isinstance(registry, dict) and any(
+        isinstance(name, str) and name.startswith("mcp_") for name in registry)
+
+
+def _should_use_agent(agent):
+    """El chat local directo se conserva salvo que el admin conectó MCP."""
+    return agent is not None and (not _local_engine_active() or _agent_has_mcp_tools(agent))
+
+
+def _paid_engine(eng):
+    """Detecta proveedores externos también dentro de un ``RouterEngine``."""
+    if eng is None:
+        return False
+    children = getattr(eng, "engines", None)
+    if isinstance(children, dict):
+        return any(_paid_engine(child) for child in children.values())
+    info = _engine_metadata(eng)
+    if getattr(eng, "kind", "") == "router" or info.get("kind") == "router":
+        nested = info.get("engines")
+        if isinstance(nested, list):
+            return any(bool(item.get("kind") == "api" and not item.get("local"))
+                       for item in nested if isinstance(item, dict))
+        return False
+    # Algunos dobles de pruebas heredan ``kind`` pero devuelven metadatos
+    # distintos; se conserva el kind del objeto como compatibilidad.
+    return getattr(eng, "kind", "") == "api" and not bool(info.get("local"))
+
+
+def _paid_provider_active():
+    """Exige el token si cualquier motor externo puede usar el router público."""
+    return bool(_STATE.get("public") and _paid_engine(_STATE.get("engine")))
 
 
 def load_env_file(path=None):
@@ -151,6 +219,153 @@ def load_cfg():
     return config_module.load(CFG_PATH)
 
 
+class MCPAdminError(RuntimeError):
+    """Error de conexión que la API puede traducir a 503 sin detalles sensibles."""
+
+
+def _runtime_cfg(cfg):
+    """Aplica el interruptor temporal sin modificar el archivo de configuración."""
+    result = copy.deepcopy(cfg)
+    override = _MCP.get("override")
+    if override is not None:
+        section = result.get("mcp")
+        if not isinstance(section, dict):
+            section = {}
+            result["mcp"] = section
+        section["enabled"] = override
+    return result
+
+
+def _get_mcp_manager(cfg=None):
+    """Obtiene el gestor compartido; construirlo no inicia procesos MCP."""
+    import mcp as mcp_module
+    with _MCP_LOCK:
+        source = cfg if cfg is not None else (_STATE.get("cfg") or load_cfg())
+        runtime = _runtime_cfg(source)
+        manager = _MCP.get("manager")
+        if manager is None:
+            manager = mcp_module.MCPManager(runtime, logger=logging.getLogger("nexus.mcp"))
+            _MCP["manager"] = manager
+        else:
+            manager.configure(runtime)
+        return manager
+
+
+def _mcp_status():
+    manager = _get_mcp_manager()
+    result = manager.status()
+    agent = _STATE.get("agent")
+    result["agent_loaded"] = agent is not None
+    result["runtime_only"] = _MCP.get("override") is not None
+    result["error"] = _STATE.get("mcp_error")
+    if result["error"] is None and agent is not None:
+        result["error"] = getattr(agent, "mcp_error", None)
+    result["tools"] = [
+        {"server": item["name"], **tool}
+        for item in result["servers"] for tool in item["tools"]
+    ]
+    return result
+
+
+def _store_mcp_config(cfg):
+    """Mantiene la sección MCP del estado y del agente en la misma versión."""
+    section = copy.deepcopy(cfg.get("mcp") or {})
+    if _STATE.get("cfg") is not None:
+        _STATE["cfg"]["mcp"] = copy.deepcopy(section)
+    agent = _STATE.get("agent")
+    if agent is not None and hasattr(agent, "cfg"):
+        agent.cfg["mcp"] = copy.deepcopy(section)
+
+
+def set_mcp_enabled(enabled, handler=None):
+    """Conecta o desconecta los servidores ya definidos, sin aceptar comandos web."""
+    if not isinstance(enabled, bool):
+        raise ValueError("enabled debe ser booleano")
+    with _MCP_LOCK:
+        previous = _MCP.get("override")
+        source = load_cfg()
+        servers = (source.get("mcp") or {}).get("servers") or {}
+        if enabled and not servers:
+            raise ValueError("no hay servidores MCP configurados en nexus/config.json")
+        _MCP["override"] = enabled
+        runtime = _runtime_cfg(source)
+        try:
+            manager = _get_mcp_manager(runtime)
+            if enabled:
+                manager.start()
+            else:
+                manager.stop()
+            agent = _STATE.get("agent")
+            reconfigure = getattr(agent, "reconfigure_mcp", None)
+            if callable(reconfigure):
+                reconfigure(manager)
+            _store_mcp_config(runtime)
+            _STATE["mcp_error"] = None
+        except Exception as exc:
+            # Si la conexión o la actualización del agente falla, se restaura el
+            # estado anterior y se cierran las herramientas nuevas. Fallo cerrado.
+            _MCP["override"] = previous
+            restored_cfg = _runtime_cfg(source)
+            try:
+                restored = _get_mcp_manager(restored_cfg)
+                if restored.enabled:
+                    restored.start()
+                else:
+                    restored.stop()
+                agent = _STATE.get("agent")
+                reconfigure = getattr(agent, "reconfigure_mcp", None)
+                if callable(reconfigure):
+                    reconfigure(restored)
+                _store_mcp_config(restored_cfg)
+            except Exception as restore_exc:
+                _LOG.error("mcp_restore_failed error=%s", type(restore_exc).__name__)
+            _STATE["mcp_error"] = "no se pudo aplicar el cambio MCP"
+            if isinstance(exc, ValueError):
+                raise
+            raise MCPAdminError("no se pudo conectar o desconectar MCP") from None
+        result = _mcp_status()
+        AUDIT.write("admin_mcp", enabled=enabled,
+                    identity=_identity(handler) if handler is not None else "admin")
+        return result
+
+
+def _config_for_response(cfg):
+    """Devuelve configuración útil sin copiar secretos a una respuesta HTTP."""
+    public = copy.deepcopy(cfg)
+    mcp = public.get("mcp")
+    if isinstance(mcp, dict) and isinstance(mcp.get("servers"), dict):
+        for spec in mcp["servers"].values():
+            if not isinstance(spec, dict):
+                continue
+            # ``env``, ``command`` y ``cwd`` pueden contener credenciales o
+            # rutas sensibles; los argumentos también pueden llevar tokens.
+            spec.pop("env", None)
+            for field in ("command", "cwd"):
+                if field in spec:
+                    spec[field] = "***"
+            if isinstance(spec.get("args"), list):
+                spec["args"] = ["***" for _ in spec["args"]]
+    providers = public.get("providers")
+    if isinstance(providers, dict):
+        for spec in providers.values():
+            if not isinstance(spec, dict):
+                continue
+            for key in ("key", "token", "secret", "password", "api_key", "authorization"):
+                if key in spec:
+                    spec[key] = "***"
+    return public
+
+
+def _refresh_rag_index(cfg, *, rebuild=True):
+    """Actualiza RAG y todas las referencias activas."""
+    import rag
+    index = rag.invalidate(cfg) if rebuild else rag.get_index(cfg)
+    _STATE["index"] = index
+    if _STATE.get("agent") is not None:
+        _STATE["agent"].index = index
+    return index
+
+
 def _isolated_agent(handler, agent):
     """Copia del agente con memoria efímera: nada se comparte entre clientes."""
     import agent as AG
@@ -158,9 +373,32 @@ def _isolated_agent(handler, agent):
     cfg["agent"]["memory_db"] = ""
     cfg["agent"]["trajectory_exemplars"] = 0
     memory = AG.T.Memory(":memory:", identity=_identity(handler))
-    clone = AG.Agent(cfg, agent.engine, index=agent.index, memory=memory,
-                     identity=_identity(handler))
+    try:
+        manager = _MCP.get("manager")
+        if manager is None:
+            manager = _get_mcp_manager(getattr(agent, "cfg", None))
+        clone = AG.Agent(cfg, agent.engine, index=agent.index, memory=memory,
+                         identity=_identity(handler), mcp_manager=manager)
+    except Exception:
+        memory.close()
+        raise
     return clone, memory
+
+
+def _close_request_resources(agent, memory):
+    """Cierra sólo los recursos creados para una petición aislada."""
+    if agent is not None:
+        try:
+            close = getattr(agent, "close", None)
+            if callable(close):
+                close()
+        except Exception:
+            _LOG.exception("request_agent_close_failed")
+    if memory is not None:
+        try:
+            memory.c.close()
+        except Exception:
+            _LOG.exception("request_memory_close_failed")
 
 
 LOCAL_SYSTEM_PROMPT = (
@@ -179,10 +417,66 @@ LOCAL_SYSTEM_PROMPT = (
 _TOOL_WORDS = {"recall", "remember", "calc", "search", "now", "plan", "plan:", "acción", "accion"}
 
 
+def _clean_local_line(line, action_braces=0):
+    """Limpia una línea sin perder el estado de una acción multilínea."""
+    line = line.strip()
+    lower = line.lower()
+    if action_braces:
+        action_braces += line.count("{") - line.count("}")
+        if action_braces <= 0:
+            action_braces = 0
+        return "", action_braces
+    if lower.startswith(("accion:", "acción:")):
+        action_braces = max(0, line.count("{") - line.count("}"))
+        return "", action_braces
+    if lower in _TOOL_WORDS or lower.startswith(("plan:", "observacion:", "observación:")):
+        return "", 0
+    if lower.startswith("respuesta final:"):
+        line = line.split(":", 1)[1].strip()
+    return line, 0
+
+
+class _LocalStreamCleaner:
+    """Convierte trozos del modelo en texto visible, línea por línea.
+
+    Se retiene la última línea hasta ver un salto de línea o el final. Así una
+    marca como ``Accion:`` no puede escapar por streaming antes de saber si es
+    una acción o parte de una respuesta común.
+    """
+
+    def __init__(self):
+        self.buffer = ""
+        self.action_braces = 0
+        self.visible_lines = 0
+
+    def _clean_line(self, raw_line, output):
+        cleaned, self.action_braces = _clean_local_line(raw_line, self.action_braces)
+        if not cleaned:
+            return
+        if self.visible_lines:
+            output.append("\n")
+        output.append(cleaned)
+        self.visible_lines += 1
+
+    def push(self, piece):
+        self.buffer += piece
+        output = []
+        while "\n" in self.buffer:
+            line, self.buffer = self.buffer.split("\n", 1)
+            self._clean_line(line, output)
+        return "".join(output)
+
+    def finish(self):
+        output = []
+        self._clean_line(self.buffer, output)
+        self.buffer = ""
+        return "".join(output)
+
+
 def clean_local_answer(text):
-    """Quita líneas que son solo el nombre de una herramienta (el 0.5B suele soltarlas)."""
-    lines = [line for line in (text or "").splitlines() if line.strip().lower() not in _TOOL_WORDS]
-    return "\n".join(lines).strip()
+    """Quita marcas del agente que los modelos chicos a veces incluyen en la respuesta."""
+    cleaner = _LocalStreamCleaner()
+    return cleaner.push(text or "") + cleaner.finish()
 
 
 def local_chat_messages(question, history=None, limit=6):
@@ -222,11 +516,18 @@ def boot(force=False):
         import agent as AG
         import engine as E
         import rag
-        cfg = load_cfg()
-        index = rag.get_index(cfg)
+        cfg = _runtime_cfg(load_cfg())
+        manager = _get_mcp_manager(cfg)
+        rag_error = None
+        try:
+            index = rag.get_index(cfg)
+        except Exception as exc:
+            index = None
+            rag_error = _safe_error(exc)
+            _LOG.exception("rag_boot_failed")
         try:
             eng = E.make_engine(cfg)
-            error = None
+            error = rag_error
         except ImportError:
             eng = None
             error = ("sin modelo de lenguaje: ejecuta nexus/scripts/set_local_model.sh "
@@ -242,8 +543,18 @@ def boot(force=False):
                 pass
         # La instancia de arranque no almacena conversaciones en el disco.
         mem = AG.T.Memory(":memory:") if eng else None
-        _STATE.update(cfg=cfg, engine=eng, agent=AG.Agent(cfg, eng, index=index, memory=mem) if eng else None,
-                      index=index, err=error)
+        agent = AG.Agent(cfg, eng, index=index, memory=mem,
+                         mcp_manager=manager) if eng else None
+        if eng is None and manager.enabled:
+            # MCP también puede inspeccionarse/conectarse sin un motor LLM. Si no
+            # hay agente, el gestor sigue siendo el único dueño de los procesos.
+            try:
+                manager.start()
+            except Exception:
+                _STATE["mcp_error"] = "MCPError"
+        _STATE.update(cfg=cfg, engine=eng, agent=agent, index=index, err=error)
+        if agent is not None and getattr(agent, "mcp_error", None):
+            _STATE["mcp_error"] = agent.mcp_error
         return _STATE["agent"]
 
 
@@ -416,12 +727,22 @@ def _load_task_state():
 
 def _save_task_state():
     path = _task_state_path()
+    temporary = None
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
-        temporary = path.with_suffix(".tmp")
+        fd, name = tempfile.mkstemp(prefix=".tasks-", dir=path.parent)
+        os.close(fd)
+        temporary = Path(name)
         temporary.write_text(json.dumps(_TASK_RESULTS, ensure_ascii=False), encoding="utf-8")
+        os.chmod(temporary, 0o600)
         os.replace(temporary, path)
+        temporary = None
     except OSError:
+        if temporary is not None:
+            try:
+                temporary.unlink()
+            except OSError:
+                pass
         return
 
 
@@ -502,6 +823,10 @@ class Handler(BaseHTTPRequestHandler):
         return target
 
     def _authenticate_api(self, path):
+        # Liveness/readiness, métricas y la especificación son sondeos públicos
+        # según OpenAPI; así Docker puede comprobar salud sin leer una clave.
+        if path in _PUBLIC_API_PATHS:
+            return True
         auth_file = os.environ.get("NEXUS_AUTH_FILE", "")
         if not (path.startswith("/api/") or path.startswith("/v1/")) or not auth_file:
             return True
@@ -577,13 +902,24 @@ class Handler(BaseHTTPRequestHandler):
                 return
             self._send(200, _task_snapshot())
             return
-        if path == "/api/config":
-            if os.environ.get("NEXUS_AUTH_FILE"):
-                # cualquier usuario autenticado puede leer la configuración pública
-                pass
-            elif os.environ.get("NEXUS_ADMIN_TOKEN") and not self._admin_guard("config"):
+        if path == "/api/mcp":
+            if not self._admin_guard("mcp_status"):
                 return
-            self._send(200, load_cfg())
+            try:
+                self._send(200, _mcp_status())
+            except Exception:
+                _LOG.exception("mcp_status_failed")
+                self._error(503, "estado MCP no disponible")
+            return
+        if path == "/api/config":
+            # Con archivo de usuarios, autenticar no basta: también se exige el
+            # rol admin. Sin ese archivo, se conserva el token administrativo.
+            if not os.environ.get("NEXUS_AUTH_FILE") and not os.environ.get("NEXUS_ADMIN_TOKEN"):
+                self._error(403, "configuración administrativa no habilitada")
+                return
+            if not self._admin_guard("config"):
+                return
+            self._send(200, _config_for_response(_runtime_cfg(load_cfg())))
             return
         if path == "/api/users":
             if not self._admin_guard("users"):
@@ -603,8 +939,8 @@ class Handler(BaseHTTPRequestHandler):
             return
         if path == "/v1/models":
             self._send(200, {"object": "list",
-                             "data": [{"id": "nexus", "object": "model", "created": 0,
-                                       "owned_by": "nexus"}]})
+                             "data": [{"id": "sabado", "object": "model", "created": 0,
+                                       "owned_by": "sabado", "aliases": ["nexus"]}]})
             return
         if path == "/api/openapi.yaml":
             spec = ROOT / "docs" / "openapi.yaml"
@@ -672,7 +1008,7 @@ class Handler(BaseHTTPRequestHandler):
         if not self._authenticate_api(path):
             return
         if path in ("/api/train", "/api/eval", "/api/tasks/cancel", "/api/docs",
-                    "/api/docs/delete", "/api/rag/reindex", "/api/users"):
+                    "/api/docs/delete", "/api/rag/reindex", "/api/users", "/api/mcp"):
             if not self._admin_guard(path):
                 return
         elif path in ("/api/chat", "/v1/chat/completions"):
@@ -693,7 +1029,42 @@ class Handler(BaseHTTPRequestHandler):
             self._error(500, _safe_error(exc))
 
     def _route_post(self, path, req):
-        if path == "/api/chat":
+        if path == "/api/mcp":
+            if any(key in req for key in ("command", "args", "env", "cwd")):
+                self._error(400, "los servidores MCP se configuran en config.json")
+                return
+            if set(req) - {"action", "enabled"}:
+                self._error(400, "parámetros MCP no permitidos")
+                return
+            action = req.get("action")
+            if "enabled" in req:
+                enabled = req["enabled"]
+                if not isinstance(enabled, bool):
+                    self._error(400, "enabled debe ser booleano")
+                    return
+                if action is not None:
+                    expected = {"connect": True, "enable": True,
+                                "disconnect": False, "disable": False}.get(action)
+                    if expected is None or expected != enabled:
+                        self._error(400, "action y enabled no coinciden")
+                        return
+            elif action in ("connect", "enable"):
+                enabled = True
+            elif action in ("disconnect", "disable"):
+                enabled = False
+            else:
+                self._error(400, "usa enabled o action=connect/disconnect")
+                return
+            try:
+                result = set_mcp_enabled(enabled, self)
+            except ValueError as exc:
+                self._error(400, str(exc))
+                return
+            except MCPAdminError:
+                self._error(503, "no se pudo conectar o desconectar MCP")
+                return
+            self._send(200, result)
+        elif path == "/api/chat":
             self.chat(req)
         elif path == "/v1/chat/completions":
             self.openai_chat(req)
@@ -780,10 +1151,10 @@ class Handler(BaseHTTPRequestHandler):
         try:
             agent = boot()
         except Exception as exc:
-            _reply_error(self, 503, "no se pudo iniciar NEXUS", error_code="NEXUS_BOOT_FAILED")
+            _reply_error(self, 503, "no se pudo iniciar Sábado", error_code="NEXUS_BOOT_FAILED")
             _LOG.exception("boot failed: %s", _safe_error(exc))
             return
-        if _STATE["engine"] and _STATE["engine"].kind == "api" and _STATE.get("public"):
+        if _paid_provider_active():
             expected = os.environ.get("NEXUS_API_TOKEN", "")
             if not expected:
                 _reply_error(self, 503, "para exponer un proveedor de pago configura NEXUS_API_TOKEN")
@@ -796,19 +1167,22 @@ class Handler(BaseHTTPRequestHandler):
             _reply_error(self, 503, "servidor ocupado; intenta de nuevo", extra={"Retry-After": "5"})
             return
         request_memory = None
+        request_agent = None
         METRICS.inc("nexus_chats_total")
         METRICS.gauge("active_chats", METRICS.gauges.get("active_chats", 0) + 1)
         try:
-            if agent is not None:
+            if _should_use_agent(agent):
                 # No existe identidad de usuario autenticada: no compartir memoria
                 # ni trayectorias entre peticiones evita filtrar datos entre clientes.
                 agent, request_memory = _isolated_agent(self, agent)
+                request_agent = agent
             self._stream_chat(agent, q, clean_history, requested_k)
         finally:
-            if request_memory is not None:
-                request_memory.c.close()
-            _CHAT_SLOTS.release()
-            METRICS.gauge("active_chats", max(0, METRICS.gauges.get("active_chats", 1) - 1))
+            try:
+                _close_request_resources(request_agent, request_memory)
+            finally:
+                _CHAT_SLOTS.release()
+                METRICS.gauge("active_chats", max(0, METRICS.gauges.get("active_chats", 1) - 1))
 
     # ---------- API compatible con OpenAI ----------
     def _openai_error(self, code, message, kind="invalid_request_error"):
@@ -823,46 +1197,62 @@ class Handler(BaseHTTPRequestHandler):
             agent = boot()
         except Exception as exc:
             _LOG.exception("boot failed: %s", _safe_error(exc))
-            return self._openai_error(503, "no se pudo iniciar NEXUS", "service_unavailable")
-        if _STATE["engine"] and _STATE["engine"].kind == "api" and _STATE.get("public"):
+            return self._openai_error(503, "no se pudo iniciar Sábado", "service_unavailable")
+        if _paid_provider_active():
             expected = os.environ.get("NEXUS_API_TOKEN", "")
             if not expected:
                 return self._openai_error(503, "proveedor de pago sin NEXUS_API_TOKEN",
                                           "service_unavailable")
             if not hmac.compare_digest(self.headers.get("X-Nexus-Api-Token", ""), expected):
                 return self._openai_error(401, "token de API inválido", "authentication_error")
-        if agent is None:
-            local = harness.answer(q, _STATE.get("index"))
-            if local is None:
-                return self._openai_error(
-                    503, "sin motor de lenguaje: ejecuta set_local_model (modelo en el "
-                         "teléfono) o set_provider (clave), y vuelve a intentar",
-                    "service_unavailable")
-            prompt_tokens = _estimate_tokens(q)
-            completion_tokens = _estimate_tokens(local["answer"])
-            return self._send(200, {
-                "id": "chatcmpl-" + uuid.uuid4().hex[:24],
-                "object": "chat.completion",
-                "created": int(time.time()),
-                "model": model,
-                "choices": [{"index": 0,
-                             "message": {"role": "assistant", "content": local["answer"]},
-                             "finish_reason": "stop"}],
-                "usage": {"prompt_tokens": prompt_tokens,
-                          "completion_tokens": completion_tokens,
-                          "total_tokens": prompt_tokens + completion_tokens},
-                "nexus": {"engine": "harness", "via": local["via"]},
-            })
+        # Ambas API comparten el mismo slot antes de cualquier rama, incluida
+        # la respuesta determinista del arnés. Así /v1 no bypasea la capacidad.
         if not _CHAT_SLOTS.acquire(blocking=False):
-            return self._openai_error(429, "servidor ocupado; intenta de nuevo", "rate_limit_error")
+            return self._openai_error(503, "servidor ocupado; intenta de nuevo",
+                                      "service_unavailable")
         memory = None
+        cloned_agent = None
         METRICS.inc("nexus_openai_chats_total")
         try:
-            agent, memory = _isolated_agent(self, agent)
-            if stream:
-                self._openai_stream(agent, q, history, model)
+            if agent is None and not _local_engine_active():
+                local = harness.answer(q, _STATE.get("index"))
+                if local is None:
+                    return self._openai_error(
+                        503, "sin motor de lenguaje: ejecuta set_local_model (modelo en el "
+                             "teléfono) o set_provider (clave), y vuelve a intentar",
+                        "service_unavailable")
+                if stream:
+                    return self._openai_stream(None, q, [], model, harness_result=local)
+                prompt_tokens = _estimate_tokens(q)
+                completion_tokens = _estimate_tokens(local["answer"])
+                return self._send(200, {
+                    "id": "chatcmpl-" + uuid.uuid4().hex[:24],
+                    "object": "chat.completion",
+                    "created": int(time.time()),
+                    "model": model,
+                    "choices": [{"index": 0,
+                                 "message": {"role": "assistant", "content": local["answer"]},
+                                 "finish_reason": "stop"}],
+                    "usage": {"prompt_tokens": prompt_tokens,
+                              "completion_tokens": completion_tokens,
+                              "total_tokens": prompt_tokens + completion_tokens},
+                    "nexus": {"engine": "harness", "via": local["via"]},
+                })
+            if _should_use_agent(agent):
+                # Con MCP conectado, el motor local también usa el agente y sus
+                # herramientas; sin MCP conserva la generación directa.
+                agent, memory = _isolated_agent(self, agent)
+                cloned_agent = agent
+                if stream:
+                    self._openai_stream(agent, q, history, model)
+                else:
+                    self._openai_complete(agent, q, history, model)
             else:
-                self._openai_complete(agent, q, history, model)
+                # El arnés sin motor ya retornó arriba; aquí queda el chat local.
+                if stream:
+                    self._openai_stream(None, q, history, model)
+                else:
+                    self._openai_complete(None, q, history, model)
         except ConnectionError:
             return
         except Exception as exc:
@@ -873,13 +1263,17 @@ class Handler(BaseHTTPRequestHandler):
             except OSError:
                 return
         finally:
-            if memory is not None:
-                memory.c.close()
-            _CHAT_SLOTS.release()
+            try:
+                _close_request_resources(cloned_agent, memory)
+            finally:
+                _CHAT_SLOTS.release()
 
     def _openai_complete(self, agent, q, history, model):
-        result = agent.solve(q, history=history)
-        answer = result.get("answer") or ""
+        if _local_engine_active() and not _agent_has_mcp_tools(agent):
+            answer = self._local_answer(q, history, use_stream=False)
+        else:
+            result = agent.solve(q, history=history)
+            answer = result.get("answer") or ""
         prompt_tokens = _estimate_tokens(q + "".join(item["content"] for item in history))
         completion_tokens = _estimate_tokens(answer)
         payload = {
@@ -898,7 +1292,7 @@ class Handler(BaseHTTPRequestHandler):
                                                    "out": usage.get("out", 0)}
         self._send(200, payload)
 
-    def _openai_stream(self, agent, q, history, model):
+    def _openai_stream(self, agent, q, history, model, harness_result=None):
         chunk_id = "chatcmpl-" + uuid.uuid4().hex[:24]
         created = int(time.time())
         self.send_response(200)
@@ -924,9 +1318,17 @@ class Handler(BaseHTTPRequestHandler):
         answer = ""
         try:
             emit({"role": "assistant", "content": ""})
-            result = agent.solve(q, history=history,
-                                 on_token=lambda text: emit({"content": text}))
-            answer = result.get("answer") or ""
+            if harness_result is not None:
+                answer = harness_result["answer"]
+                for piece in harness.stream_pieces(answer):
+                    emit({"content": piece})
+            elif _local_engine_active() and not _agent_has_mcp_tools(agent):
+                answer = self._local_answer(
+                    q, history, on_token=lambda text: emit({"content": text}))
+            else:
+                result = agent.solve(q, history=history,
+                                     on_token=lambda text: emit({"content": text}))
+                answer = result.get("answer") or ""
             emit({}, "stop")
             self.wfile.write(b"data: [DONE]\n\n")
             self.wfile.flush()
@@ -955,24 +1357,50 @@ class Handler(BaseHTTPRequestHandler):
             except (ValueError, OSError):
                 _LOG.warning("conversation_store_failed")
 
+    def _local_answer(self, q, history, on_token=None, use_stream=True):
+        """Genera una respuesta local limpia y opcionalmente emite solo texto visible."""
+        eng = _STATE["engine"]
+        messages = local_chat_messages(q, history)
+        cleaner = _LocalStreamCleaner()
+        visible = []
+
+        def consume(piece):
+            cleaned = cleaner.push(piece)
+            if not cleaned:
+                return
+            visible.append(cleaned)
+            if on_token is not None:
+                on_token(cleaned)
+
+        stream = getattr(eng, "stream", None) if use_stream else None
+        if callable(stream):
+            for piece in stream("", messages=messages, max_new=400, temperature=0.3):
+                consume(piece)
+        else:
+            text = eng.complete("", messages=messages, max_new=400, temperature=0.3)
+            if text:
+                consume(text)
+        cleaned = cleaner.finish()
+        if cleaned:
+            visible.append(cleaned)
+            if on_token is not None:
+                on_token(cleaned)
+        return "".join(visible)
+
     def _local_direct(self, q, history, emit):
         """Charla directa con el modelo del teléfono: sin agente, plan ni votos."""
-        eng = _STATE["engine"]
-        usage = None
-        pieces = []
+        emit({"type": "start", "engine": _engine_info()})
         try:
-            for piece in eng.stream("", messages=local_chat_messages(q, history),
-                                    max_new=400, temperature=0.3):
-                pieces.append(piece)
-                emit({"type": "token", "text": piece})
+            answer = self._local_answer(
+                q, history, on_token=lambda text: emit({"type": "token", "text": text}))
         except (BrokenPipeError, ConnectionResetError):
             return
         except Exception as exc:
             _LOG.exception("Error en la charla directa con el modelo local")
+            METRICS.inc("nexus_chat_errors_total", error=type(exc).__name__)
             emit({"type": "error", "message": _safe_error(exc)})
             return
-        answer = clean_local_answer("".join(pieces))
-        usage = getattr(eng, "last_usage", None)
+        usage = getattr(_STATE["engine"], "last_usage", None)
         if isinstance(usage, dict):
             METRICS.inc("nexus_model_tokens_total", usage.get("in", 0), direction="in")
             METRICS.inc("nexus_model_tokens_total", usage.get("out", 0), direction="out")
@@ -986,7 +1414,8 @@ class Handler(BaseHTTPRequestHandler):
             except (ValueError, OSError):
                 _LOG.warning("conversation_store_failed")
         emit({"type": "done", "answer": answer, "trace": [], "sources": [], "guarded": False,
-              "verify_ok": True, "verify_note": "modelo local del teléfono",
+              "verify_ok": None,
+              "verify_note": "modelo local directo del teléfono · una muestra, sin verificador",
               "votes": None, "k": 1, "candidates": [], "conversation_id": conversation_id,
               "usage": usage, "cost_usd": 0})
 
@@ -1017,6 +1446,9 @@ class Handler(BaseHTTPRequestHandler):
             emit({"type": "token", "text": text})
 
         try:
+            if _local_engine_active() and not _agent_has_mcp_tools(agent):
+                self._local_direct(q.strip(), clean_history, emit)
+                return
             if agent is None:
                 local = harness.answer(q, _STATE.get("index"))
                 if local is None:
@@ -1035,10 +1467,7 @@ class Handler(BaseHTTPRequestHandler):
                       "votes": None, "k": 0, "candidates": [], "conversation_id": None,
                       "usage": None, "cost_usd": 0})
                 return
-            info = _STATE["engine"].info() if hasattr(_STATE["engine"], "info") else {}
-            if info.get("local"):
-                self._local_direct(q.strip(), clean_history, emit)
-                return
+            info = _engine_info()
             emit({"type": "start", "engine": info})
             result = agent.solve(q.strip(), history=clean_history,
                                  k=requested_k, on_token=on_token,
@@ -1092,7 +1521,6 @@ class Handler(BaseHTTPRequestHandler):
 
     def _doc_upload(self, req):
         import ingest
-        import rag
         name = req.get("name")
         try:
             info = ingest.save(name, text=req.get("text"), content_base64=req.get("content_base64"))
@@ -1100,32 +1528,26 @@ class Handler(BaseHTTPRequestHandler):
             self._error(400, str(exc))
             return
         cfg = _STATE["cfg"] or load_cfg()
-        index = rag.get_index(cfg)
+        index = _refresh_rag_index(cfg, rebuild=False)
         METRICS.inc("nexus_docs_uploaded_total")
         AUDIT.write("doc_upload", name=info["name"], identity=_identity(self))
         self._send(201, {"document": info, "docs_indexed": len(index)})
 
     def _doc_delete(self, req):
         import ingest
-        import rag
         try:
             info = ingest.delete(req.get("name"))
         except ingest.IngestError as exc:
             self._error(400, str(exc))
             return
         cfg = _STATE["cfg"] or load_cfg()
-        index = rag.invalidate(cfg)
-        _STATE["index"] = index
+        index = _refresh_rag_index(cfg)
         AUDIT.write("doc_delete", name=info["deleted"], identity=_identity(self))
         self._send(200, {"deleted": info["deleted"], "docs_indexed": len(index)})
 
     def _reindex(self):
-        import rag
         cfg = _STATE["cfg"] or load_cfg()
-        index = rag.invalidate(cfg)
-        _STATE["index"] = index
-        if _STATE["agent"] is not None:
-            _STATE["agent"].index = index
+        index = _refresh_rag_index(cfg)
         AUDIT.write("rag_reindex", identity=_identity(self))
         self._send(200, {"docs_indexed": len(index)})
 
@@ -1224,20 +1646,33 @@ class Handler(BaseHTTPRequestHandler):
 
 
 def _terminate(proc):
+    """Termina el grupo de proceso y confirma su salida antes de devolver."""
+    if proc is None:
+        return False
     try:
         os.killpg(os.getpgid(proc.pid), signal.SIGTERM)
     except Exception:
         try:
             proc.terminate()
         except Exception:
-            return
+            return False
     try:
         proc.wait(timeout=5)
+        return True
+    except Exception:
+        pass
+    try:
+        os.killpg(os.getpgid(proc.pid), signal.SIGKILL)
     except Exception:
         try:
             proc.kill()
         except Exception:
-            pass
+            return False
+    try:
+        proc.wait(timeout=5)
+        return True
+    except Exception:
+        return False
 
 
 def _start_task(name, argument):
@@ -1267,40 +1702,56 @@ def _cancel_task(name):
             return False
         _TASK_CANCEL[name] = True
         proc = _PROC.get(name)
-    if proc is not None:
-        _terminate(proc)
+    if proc is not None and not _terminate(proc):
+        with _TASK_LOCK:
+            _TASK_CANCEL[name] = False
+        return False
     return True
 
 
 def _run_task(name, argument):
     state = "failed"
     returncode = None
+    proc = None
     try:
         (ROOT / "runs").mkdir(parents=True, exist_ok=True)
         command = [sys.executable, "-u", str(ROOT / "src" / ("eval.py" if name == "eval" else "train.py"))]
         if name == "train":
             command.extend(["--additional-steps", str(argument)])
         log_path = ROOT / "runs" / f"{name}.log"
-        with log_path.open("a", encoding="utf-8") as log:
-            proc = subprocess.Popen(command, stdout=log, stderr=subprocess.STDOUT, cwd=ROOT,
-                                    start_new_session=True)
-            _PROC[name] = proc
-            try:
-                returncode = proc.wait(timeout=1800 if name == "eval" else 86_400)
-            except subprocess.TimeoutExpired:
-                _terminate(proc)
-                state = "timed_out"
-                returncode = getattr(proc, "returncode", None)
+        with open_private_append(log_path) as log:
+            # Publicar el proceso y crearlo bajo el mismo lock evita la carrera
+            # en la que cancelación ve una tarea running pero aún no un PID.
+            with _TASK_LOCK:
+                if _TASK_CANCEL.get(name):
+                    state = "cancelled"
+                else:
+                    proc = subprocess.Popen(command, stdout=log, stderr=subprocess.STDOUT, cwd=ROOT,
+                                            start_new_session=True)
+                    _PROC[name] = proc
+            if proc is not None:
+                try:
+                    returncode = proc.wait(timeout=1800 if name == "eval" else 86_400)
+                except subprocess.TimeoutExpired:
+                    _terminate(proc)
+                    state = "timed_out"
+                    returncode = getattr(proc, "returncode", None)
         if state != "timed_out":
             if _TASK_CANCEL.get(name):
-                state = "cancelled"
+                if proc is not None and getattr(proc, "returncode", None) is None:
+                    _terminate(proc)
+                    returncode = getattr(proc, "returncode", None)
+                state = "cancelled" if proc is None or getattr(proc, "returncode", None) is not None else "failed"
             else:
                 state = "succeeded" if returncode == 0 else "failed"
     except Exception:
         logging.exception("Error al ejecutar la tarea %s", name)
+        if proc is not None and getattr(proc, "returncode", None) is None:
+            _terminate(proc)
+            returncode = getattr(proc, "returncode", None)
     finally:
-        _PROC.pop(name, None)
         with _TASK_LOCK:
+            _PROC.pop(name, None)
             _TASKS[name] = False
             _TASK_RESULTS[name].update(state=state, finished_at=time.time(), returncode=returncode)
         _save_task_state()
@@ -1386,6 +1837,12 @@ def main():
                 agent.close()
             except Exception:
                 _LOG.exception("no se pudieron cerrar los clientes MCP")
+        manager = _MCP.get("manager")
+        if manager is not None:
+            try:
+                manager.close()
+            except Exception:
+                _LOG.exception("no se pudieron cerrar los clientes MCP compartidos")
         for name in list(_PROC):
             proc = _PROC.get(name)
             if proc is not None:

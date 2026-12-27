@@ -1,7 +1,20 @@
 # Hoja de ruta
 
-Estado real a 2026-12-25. Lo marcado como hecho está implementado y cubierto por
-pruebas en este repositorio; lo pendiente **no** se presenta como terminado.
+Estado de la implementación a 2026-12-26. Las pruebas de este repositorio son
+simuladas y no sustituyen la validación real en Termux/Android o con servicios
+externos; lo pendiente **no** se presenta como terminado.
+
+## Validación local de esta pasada
+
+- **273 pruebas unittest** en `.venv`, todas correctas; incluye los dobles de motor
+  local, streaming y fallback del arnés.
+- `checklist_local/server.py --run`: **27 correctos, 0 fallos, 1 bloqueado**
+  (`nexus_runtime`); no se marca como resuelto.
+- `nexus_single.py selftest`: **84/84**; `ruff check .` y `mypy` sin hallazgos.
+- `bash nexus/run.sh serve` arrancó sin PyTorch en `127.0.0.1:18080` y
+  `/api/health` respondió 200; el proceso de prueba se detuvo.
+- La v3 sigue sin commit, push ni PR. Termux, KRONOS real, modelos reales, claves y
+  archivos personales siguen pendientes de validación externa.
 
 ## Hecho
 
@@ -19,6 +32,7 @@ pruebas en este repositorio; lo pendiente **no** se presenta como terminado.
 
 ### API
 - OpenAPI 3.1 servido en `/api/openapi.yaml` y verificado contra las rutas reales.
+- `/v1` con modelo canónico `sabado`, alias `nexus` y generación local directa `k: 1`.
 - Tareas con estado persistente, cancelación y código de salida.
 - Historial de conversaciones opcional por identidad con exportación Markdown.
 
@@ -39,6 +53,7 @@ pruebas en este repositorio; lo pendiente **no** se presenta como terminado.
 - Enrutado por tarea y preferencia local.
 
 ### UI
+- Identidad visible como Sábado en la interfaz principal y el avatar.
 - SSE con `AbortController`, historial local, exportación, panel de estado,
   benchmark y accesibilidad (foco visible, movimiento reducido, sin inline).
 
@@ -48,9 +63,10 @@ pruebas en este repositorio; lo pendiente **no** se presenta como terminado.
 
 ### Pruebas y CI
 - 100+ pruebas unittest sin red ni torch obligatorio.
-- Lint (ruff + mypy), sintaxis JS y shell, contratos locales, cobertura,
-  `pip-audit`, CodeQL, imagen Docker con healthcheck y ejecución nocturna del
-  modelo. Todo verde en GitHub (PR #4, Python 3.10 a 3.13).
+- Workflows de lint (ruff + mypy), sintaxis JS y shell, contratos locales,
+  cobertura, `pip-audit`, CodeQL, imagen Docker con healthcheck y ejecución nocturna
+  del modelo. La base declara CI verde en PR #4; esta v3 aún no se ha publicado ni
+  ejecutado en GitHub.
 
 ### Repositorio y despliegue
 - Licencia MIT, historial de cambios, guía de contribución, política de seguridad.
@@ -58,10 +74,22 @@ pruebas en este repositorio; lo pendiente **no** se presenta como terminado.
 
 ## Pendiente (requiere entorno o decisión externa)
 
-- **Ejecución real en un teléfono Android** con Termux: instalación, 133 pruebas,
-  `ruff`, servidor y KRONOS MCP ya verificados en un dispositivo aarch64 con Python
-  3.14.11. Falta el modelo local (no hay `torch` para Android) y una respuesta
-  `ok:true` del backend KRONOS autenticado.
+- **Ejecución real en un teléfono Android** con Termux: la implementación y las
+  pruebas simuladas no equivalen a validación en dispositivo. Requiere instalar y
+  ejecutar el servidor, comprobar los modelos reales 3B/1.5B y obtener una respuesta
+  `ok:true` del backend KRONOS autenticado. No se afirma esa validación en esta pasada.
+- **Cifrado de archivos o copias de seguridad**: requiere una decisión del propietario
+  sobre la dependencia (por ejemplo `age` o GPG); no está implementado.
+- **Validación semántica del split clásico**: `validation_split` es reproducible y
+  agrupa las `X` idénticas, pero no detecta duplicados semánticos ni contaminación
+  entre fuentes; esa revisión sigue pendiente.
+- **Arquitectura y activaciones configurables** de la red clásica: la implementación
+  actual usa una capa oculta y sigmoide fija; sigue pendiente.
+- **Corpus con licencias verificadas, detección de duplicados y contaminación
+  train/test**: el corpus sintético reproducible no sustituye esa revisión.
+- **Benchmarks externos comparables**: no implementados.
+- **CI y publicación de esta v3**: requiere commit, push y ejecución en GitHub; no se
+  hizo en esta fase.
 - **Reentrenamiento del modelo grande**: requiere `torch` y GPU; este entorno no los
   tiene. La validación publicada usa la cola de `train.bin` del release, no un
   conjunto independiente (ver `nexus/models/manifest.json` → `val_independent`).
@@ -78,6 +106,12 @@ pruebas en este repositorio; lo pendiente **no** se presenta como terminado.
 | --- | --- |
 | Termux real | registro de instalación, `/api/health` y una conversación con herramienta |
 | KRONOS MCP | lista de herramientas registradas y una llamada real con salida marcada |
+| Cifrado | decisión del propietario y prueba de cifrado/restauración del respaldo |
+| Split clásico | división reproducible y prueba de ausencia de contaminación |
+| Arquitectura clásica | configuración validada y entrenamiento con activaciones elegidas |
+| Corpus | licencias, duplicados y separación train/test documentados |
+| Benchmarks externos | ejecución comparable con datasets y métrica publicada |
+| CI/publicación | commit, push, PR y checks de esta v3 |
 | Reentrenamiento | `train.py` con pérdida de validación en un split independiente |
 | Rotación de tokens | tarea programada probada con dos rotaciones y revocación |
 | Métricas históricas | endpoint con series y prueba de retención |

@@ -9,6 +9,28 @@ import time
 import uuid
 
 
+def open_private_append(path):
+    """Abre un archivo de texto para anexar sin exponerlo por la umask."""
+    fd = os.open(os.fspath(path), os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
+    try:
+        os.fchmod(fd, 0o600)
+        return os.fdopen(fd, "a", encoding="utf-8")
+    except Exception:
+        os.close(fd)
+        raise
+
+
+def connect_private_sqlite(path, **kwargs):
+    """Abre SQLite sin dejar la base temporalmente con permisos de umask."""
+    if os.fspath(path) not in (":memory:", b":memory:"):
+        fd = os.open(path, os.O_RDWR | os.O_CREAT, 0o600)
+        try:
+            os.fchmod(fd, 0o600)
+        finally:
+            os.close(fd)
+    return sqlite3.connect(path, **kwargs)
+
+
 class AuditLog:
     """Registro de accesos y acciones administrativas con rotación simple."""
 
@@ -25,7 +47,8 @@ class AuditLog:
                 os.makedirs(os.path.dirname(self.path), exist_ok=True)
                 if os.path.exists(self.path) and os.path.getsize(self.path) > self.max_bytes:
                     os.replace(self.path, self.path + ".1")
-                with open(self.path, "a", encoding="utf-8") as stream:
+                    os.chmod(self.path + ".1", 0o600)
+                with open_private_append(self.path) as stream:
                     stream.write(line + "\n")
             except OSError:
                 return False
@@ -39,7 +62,7 @@ class ConversationStore:
         parent = os.path.dirname(path)
         if parent:
             os.makedirs(parent, exist_ok=True)
-        self.c = sqlite3.connect(path, check_same_thread=False)
+        self.c = connect_private_sqlite(path, check_same_thread=False)
         self.lock = threading.RLock()
         self.c.executescript("""
           CREATE TABLE IF NOT EXISTS messages(
@@ -47,6 +70,8 @@ class ConversationStore:
             role TEXT, content TEXT, t REAL);
           CREATE INDEX IF NOT EXISTS messages_conversation
             ON messages(conversation_id, id);
+          CREATE INDEX IF NOT EXISTS messages_identity_conversation
+            ON messages(identity, conversation_id, id);
         """)
         self.c.commit()
 
@@ -58,9 +83,10 @@ class ConversationStore:
                            "VALUES(?,?,?,?,?)",
                            (conversation_id, identity, role, str(content)[:8000], time.time()))
             self.c.execute(
-                "DELETE FROM messages WHERE conversation_id=? AND id NOT IN "
-                "(SELECT id FROM messages WHERE conversation_id=? ORDER BY id DESC LIMIT ?)",
-                (conversation_id, conversation_id, max_messages))
+                "DELETE FROM messages WHERE identity=? AND conversation_id=? AND id NOT IN "
+                "(SELECT id FROM messages WHERE identity=? AND conversation_id=? "
+                "ORDER BY id DESC LIMIT ?)",
+                (identity, conversation_id, identity, conversation_id, max_messages))
             self.c.commit()
 
     def conversations(self, identity, limit=50):
@@ -88,7 +114,7 @@ class ConversationStore:
     def export_markdown(self, identity, conversation_id):
         lines = [f"# Conversación {conversation_id}", ""]
         for item in self.messages(identity, conversation_id):
-            who = "Usuario" if item["role"] == "user" else "NEXUS"
+            who = "Usuario" if item["role"] == "user" else "Sábado"
             lines.extend([f"**{who}**", "", item["content"], ""])
         return "\n".join(lines)
 

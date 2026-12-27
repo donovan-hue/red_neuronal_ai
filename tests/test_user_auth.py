@@ -81,7 +81,8 @@ class UserAuthTests(unittest.TestCase):
             try:
                 with patch.dict(os.environ, {'NEXUS_AUTH_FILE': str(path)}):
                     self.assertEqual(get('/api/config')[0], 401)
-                    self.assertEqual(get('/api/config', user)[0], 200)
+                    self.assertEqual(get('/api/config', user)[0], 403)
+                    self.assertEqual(get('/api/config', admin)[0], 200)
                     self.assertEqual(get('/api/tasks', user)[0], 403)
                     self.assertEqual(get('/api/tasks', admin)[0], 200)
                     self.assertEqual(get('/api/status', user)[1]['auth_role'], 'user')
