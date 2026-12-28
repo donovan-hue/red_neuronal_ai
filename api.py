@@ -104,8 +104,9 @@ def predecir():
         if 'x1' not in data or 'x2' not in data:
             raise ValueError("Se requieren 'x1' y 'x2'")
         x = _finite_array([data['x1'], data['x2']], 'entrada', 1)
-    except ValueError as exc:
-        return jsonify({'error': str(exc)}), 400
+    except ValueError:
+        app.logger.info("Validación fallida en /predecir", exc_info=True)
+        return jsonify({'error': 'Entrada inválida'}), 400
     with _state_lock:
         pred = float(model.forward(x.reshape(1, 2))[0, 0])
     return jsonify({'entrada': x.tolist(), 'prediccion': pred, 'redondeado': int(pred >= 0.5)})
