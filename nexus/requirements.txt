@@ -1,6 +1,6 @@
 # Dependencias de NEXUS. Verificadas: numpy/httpx aquí; tokenizers y torch
 # requieren ruedas que Termux no siempre ofrece (ver docs/TERMUX.md).
-numpy==2.2.6
+numpy==2.6.0
 httpx==0.29.0
 tokenizers==1.0.0
 torch==2.16.0
